@@ -219,12 +219,12 @@ public class ConnectionInfoTests
     [Test]
     public void ANullInheritanceObjectIsNotInherited()
     {
-        _connectionInfo.Panel = "the child's own value";
+        _connectionInfo.Description = "the child's own value";
         _connectionInfo.SetParent(new ContainerInfo());
         // Breaks the declared contract on purpose: this is the state the test is about.
         _connectionInfo.Inheritance = null!;
 
-        Assert.That(_connectionInfo.Panel, Is.EqualTo("the child's own value"));
+        Assert.That(_connectionInfo.Description, Is.EqualTo("the child's own value"));
     }
 
     private static PropertyInfo InheritanceFlagFor(PropertyInfo property)

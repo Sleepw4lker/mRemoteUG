@@ -7,12 +7,25 @@ namespace mRemoteUG.Tools.Cmdline;
 public class StartupArgumentsInterpreter
 {
     private readonly MessageCollector _messageCollector;
+    private readonly string _defaultConnectionsPath;
 
     public StartupArgumentsInterpreter(MessageCollector messageCollector)
+        : this(messageCollector, ConnectionsFileInfo.DefaultConnectionsPath)
+    {
+    }
+
+    /// <summary>
+    /// For tests: <paramref name="defaultConnectionsPath"/> stands in for the per-user folder a
+    /// relative connection file name is looked up in last. Under the test host that folder is
+    /// one per user, shared by every test run at once (#384).
+    /// </summary>
+    internal StartupArgumentsInterpreter(MessageCollector messageCollector, string defaultConnectionsPath)
     {
         ArgumentNullException.ThrowIfNull(messageCollector);
+        ArgumentNullException.ThrowIfNull(defaultConnectionsPath);
 
         _messageCollector = messageCollector;
+        _defaultConnectionsPath = defaultConnectionsPath;
     }
 
     public void ParseArguments(IEnumerable<string> cmdlineArgs)
@@ -25,13 +38,13 @@ public class StartupArgumentsInterpreter
 
             ParseResetPositionArg(args);
             ParseResetPanelsArg(args);
-            ParseResetToolbarArg(args);
             ParseNoReconnectArg(args);
             ParseCustomConnectionPathArg(args);
         }
         catch (Exception ex)
         {
-            _messageCollector.AddExceptionMessage(Language.strCommandLineArgsCouldNotBeParsed, ex, logOnly: false);
+            _messageCollector.AddExceptionMessage(
+                Language.strCommandLineArgsCouldNotBeParsed, ex, MessageBoxKind.UserAction);
         }
     }
 
@@ -69,17 +82,6 @@ public class StartupArgumentsInterpreter
         Settings.Default.ResetPanels = true;
     }
 
-    private void ParseResetToolbarArg(CmdArgumentsInterpreter args)
-    {
-        if (args["resettoolbar"] == null && args["rtbr"] == null && args["reset"] == null)
-        {
-            return;
-        }
-
-        _messageCollector.AddMessage(MessageClass.DebugMsg, "Cmdline arg: Resetting toolbar position");
-        Settings.Default.ResetToolbars = true;
-    }
-
     private void ParseNoReconnectArg(CmdArgumentsInterpreter args)
     {
         if (args["noreconnect"] == null && args["norc"] == null)
@@ -111,13 +113,13 @@ public class StartupArgumentsInterpreter
                 Settings.Default.CustomConsPath = Path.Combine(GeneralAppInfo.HomePath, consPath);
                 return;
             }
-            if (!File.Exists(Path.Combine(ConnectionsFileInfo.DefaultConnectionsPath, consPath)))
+            if (!File.Exists(Path.Combine(_defaultConnectionsPath, consPath)))
             {
                 return;
             }
 
             Settings.Default.LoadConsFromCustomLocation = true;
-            Settings.Default.CustomConsPath = Path.Combine(ConnectionsFileInfo.DefaultConnectionsPath, consPath);
+            Settings.Default.CustomConsPath = Path.Combine(_defaultConnectionsPath, consPath);
         }
         else
         {

@@ -3,7 +3,6 @@ using System.Text;
 using mRemoteUG.Connection;
 using mRemoteUG.Container;
 using mRemoteUG.Security;
-using mRemoteUG.Tools;
 using mRemoteUG.Tree;
 using mRemoteUG.Tree.Root;
 
@@ -15,14 +14,14 @@ public class CsvConnectionsSerializerMremotengFormat : ISerializer<ConnectionInf
 
     public CsvConnectionsSerializerMremotengFormat(SaveFilter saveFilter)
     {
-        saveFilter.ThrowIfNull(nameof(saveFilter));
+        ArgumentNullException.ThrowIfNull(saveFilter);
 
         _saveFilter = saveFilter;
     }
 
     public string Serialize(ConnectionTreeModel connectionTreeModel)
     {
-        connectionTreeModel.ThrowIfNull(nameof(connectionTreeModel));
+        ArgumentNullException.ThrowIfNull(connectionTreeModel);
 
         ContainerInfo rootNode = connectionTreeModel.RootNodes.First(node => node is RootNodeInfo);
         return Serialize(rootNode);
@@ -30,7 +29,7 @@ public class CsvConnectionsSerializerMremotengFormat : ISerializer<ConnectionInf
 
     public string Serialize(ConnectionInfo serializationTarget)
     {
-        serializationTarget.ThrowIfNull(nameof(serializationTarget));
+        ArgumentNullException.ThrowIfNull(serializationTarget);
         var sb = new StringBuilder();
 
         WriteCsvHeader(sb);
@@ -40,7 +39,7 @@ public class CsvConnectionsSerializerMremotengFormat : ISerializer<ConnectionInf
 
     private void WriteCsvHeader(StringBuilder sb)
     {
-        sb.Append("Name;Id;Parent;NodeType;Description;Icon;Panel;");
+        sb.Append("Name;Id;Parent;NodeType;Description;Icon;");
         if (_saveFilter.SaveUsername)
         {
             sb.Append("Username;");
@@ -60,7 +59,7 @@ public class CsvConnectionsSerializerMremotengFormat : ISerializer<ConnectionInf
             "Hostname;Protocol;PuttySession;Port;ConnectToConsole;UseCredSsp;RDPAuthenticationLevel;"
             + "LoadBalanceInfo;Colors;Resolution;AutomaticResize;DisplayWallpaper;DisplayThemes;"
             + "EnableFontSmoothing;EnableDesktopComposition;CacheBitmaps;RedirectDiskDrives;RedirectPorts;"
-            + "RedirectPrinters;RedirectSmartCards;RedirectClipboard;RedirectSound;RedirectKeys;MacAddress;"
+            + "RedirectPrinters;RedirectSmartCards;RedirectClipboard;RedirectSound;RedirectKeys;"
             + "UserField;RDGatewayUsageMethod;RDGatewayHostname;RDGatewayUseConnectionCredentials;");
         if (_saveFilter.SaveUsername)
         {
@@ -82,11 +81,11 @@ public class CsvConnectionsSerializerMremotengFormat : ISerializer<ConnectionInf
             sb.Append(
                 "InheritCacheBitmaps;InheritColors;InheritDescription;InheritDisplayThemes;"
                 + "InheritDisplayWallpaper;InheritEnableFontSmoothing;InheritEnableDesktopComposition;"
-                + "InheritDomain;InheritIcon;InheritPanel;InheritPassword;InheritPort;InheritProtocol;"
+                + "InheritDomain;InheritIcon;InheritPassword;InheritPort;InheritProtocol;"
                 + "InheritPuttySession;InheritRedirectDiskDrives;InheritRedirectKeys;InheritRedirectPorts;"
                 + "InheritRedirectPrinters;InheritRedirectSmartCards;InheritRedirectClipboard;InheritRedirectSound;"
                 + "InheritResolution;InheritAutomaticResize;InheritUseConsoleSession;InheritUseCredSsp;"
-                + "InheritUsername;InheritRDPAuthenticationLevel;InheritLoadBalanceInfo;InheritMacAddress;"
+                + "InheritUsername;InheritRDPAuthenticationLevel;InheritLoadBalanceInfo;"
                 + "InheritUserField;InheritRDGatewayUsageMethod;InheritRDGatewayHostname;"
                 + "InheritRDGatewayUseConnectionCredentials;InheritRDGatewayUsername;InheritRDGatewayPassword;"
                 + "InheritRDGatewayDomain;InheritRDPAlertIdleTimeout;InheritRDPMinutesToIdleTimeout;"
@@ -122,8 +121,7 @@ public class CsvConnectionsSerializerMremotengFormat : ISerializer<ConnectionInf
             .Append(FormatForCsv(con.Parent?.ConstantID ?? ""))
             .Append(FormatForCsv(con.GetTreeNodeType()))
             .Append(FormatForCsv(con.Description))
-            .Append(FormatForCsv(con.Icon))
-            .Append(FormatForCsv(con.Panel));
+            .Append(FormatForCsv(con.Icon));
 
         if (_saveFilter.SaveUsername)
         {
@@ -163,7 +161,6 @@ public class CsvConnectionsSerializerMremotengFormat : ISerializer<ConnectionInf
             .Append(FormatForCsv(con.RedirectClipboard))
             .Append(FormatForCsv(con.RedirectSound))
             .Append(FormatForCsv(con.RedirectKeys))
-            .Append(FormatForCsv(con.MacAddress))
             .Append(FormatForCsv(con.UserField))
             .Append(FormatForCsv(con.RDGatewayUsageMethod))
             .Append(FormatForCsv(con.RDGatewayHostname))
@@ -198,7 +195,6 @@ public class CsvConnectionsSerializerMremotengFormat : ISerializer<ConnectionInf
             .Append(FormatForCsv(con.Inheritance.EnableDesktopComposition))
             .Append(FormatForCsv(con.Inheritance.Domain))
             .Append(FormatForCsv(con.Inheritance.Icon))
-            .Append(FormatForCsv(con.Inheritance.Panel))
             .Append(FormatForCsv(con.Inheritance.Password))
             .Append(FormatForCsv(con.Inheritance.Port))
             .Append(FormatForCsv(con.Inheritance.Protocol))
@@ -217,7 +213,6 @@ public class CsvConnectionsSerializerMremotengFormat : ISerializer<ConnectionInf
             .Append(FormatForCsv(con.Inheritance.Username))
             .Append(FormatForCsv(con.Inheritance.RDPAuthenticationLevel))
             .Append(FormatForCsv(con.Inheritance.LoadBalanceInfo))
-            .Append(FormatForCsv(con.Inheritance.MacAddress))
             .Append(FormatForCsv(con.Inheritance.UserField))
             .Append(FormatForCsv(con.Inheritance.RDGatewayUsageMethod))
             .Append(FormatForCsv(con.Inheritance.RDGatewayHostname))

@@ -12,6 +12,12 @@ namespace mRemoteUG.Tests.TestHelpers;
 /// The collector is process-wide and keeps everything earlier tests reported, so a test that
 /// read its <c>Messages</c> would see those too. Subscribing only for the test's own duration
 /// leaves exactly the messages the code under test produced.
+/// <para>
+/// Counting the collector's messages before and skipping that many afterwards does not work
+/// either: the collector keeps only the last 5000, so once earlier tests have filled it, the
+/// count stops growing and the skip returns nothing (#473). <see cref="MessageRecorderTests"/>
+/// pins that this does not depend on how full the collector is.
+/// </para>
 /// </remarks>
 public sealed class MessageRecorder : IDisposable
 {

@@ -3,12 +3,137 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace mRemoteUG.Tools;
 
+/// <summary>
+/// What the Tab of a dropped RDP Session shows: why it ended, whether the server answers, and
+/// "Reconnect when ready" (ADR-0064).
+/// </summary>
+/// <remarks>
+/// It keeps itself in the middle of its parent, whatever size either of them takes. A dropped
+/// Session may sit in an inactive Tab while the window is resized or moved to another monitor.
+/// </remarks>
 public partial class ReconnectGroup
 {
+    // In lines of text rather than pixels, so the width follows the font and with it the DPI.
+    private const int ReasonWidthInLines = 24;
+
+    private Control? _host;
+    private bool _fitting;
+
     public ReconnectGroup()
     {
         InitializeComponent();
+        ApplyLanguage();
     }
+
+    /// <summary>Why the Session ended, in words.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Reason
+    {
+        get => lblReason.Text;
+        set
+        {
+            lblReason.Text = value;
+            FitIntoTheHost();
+        }
+    }
+
+    private bool _offersReconnect = true;
+
+    /// <summary>
+    /// Whether the Session can be opened again on the same control. False after a fatal error: the
+    /// group then says how to get a new one instead of offering the tick box.
+    /// </summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool OffersReconnect
+    {
+        get => _offersReconnect;
+        set
+        {
+            _offersReconnect = value;
+            pnlServerStatus.Visible = value;
+            chkReconnectWhenReady.Visible = value;
+            lblHint.Visible = !value;
+            tmrAnimation.Enabled = value;
+            FitIntoTheHost();
+        }
+    }
+
+    protected override void OnParentChanged(EventArgs e)
+    {
+        base.OnParentChanged(e);
+        WatchTheHost(Parent);
+        FitIntoTheHost();
+    }
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        FitIntoTheHost();
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        FitIntoTheHost();
+    }
+
+    private void WatchTheHost(Control? host)
+    {
+        if (_host is not null)
+        {
+            _host.ClientSizeChanged -= OnHostSizeChanged;
+        }
+
+        _host = host;
+        if (_host is not null)
+        {
+            _host.ClientSizeChanged += OnHostSizeChanged;
+        }
+    }
+
+    private void OnHostSizeChanged(object? sender, EventArgs e) => FitIntoTheHost();
+
+    /// <summary>
+    /// Wraps the texts to the room there is and puts the group in the middle of it. A reason too
+    /// tall for the Tab is cut short with an ellipsis, so the tick box and Close stay in reach.
+    /// </summary>
+    private void FitIntoTheHost()
+    {
+        // The setters below change this control's size, which comes back here.
+        if (_fitting || _host is null || Disposing || IsDisposed)
+        {
+            return;
+        }
+
+        _fitting = true;
+        try
+        {
+            // Fixed at its longest text, or the group would change size with every tick.
+            lblAnimation.Size = TextRenderer.MeasureText("»»»", Font);
+
+            Size room = _host.ClientSize;
+            int chrome = PreferredSize.Width - pnlContent.PreferredSize.Width + lblReason.Margin.Horizontal
+                         + pnlContent.Padding.Horizontal;
+            int width = Math.Max(1, Math.Min(Font.Height * ReasonWidthInLines, room.Width - chrome));
+            lblHint.MaximumSize = new Size(width, 0);
+            lblReason.MaximumSize = new Size(width, 0);
+
+            int overflow = PreferredSize.Height - room.Height;
+            if (overflow > 0)
+            {
+                lblReason.MaximumSize =
+                    new Size(width, Math.Max(Font.Height, lblReason.PreferredHeight - overflow));
+            }
+
+            Size = PreferredSize;
+            Location = new Point(Math.Max(0, (room.Width - Width) / 2), Math.Max(0, (room.Height - Height) / 2));
+        }
+        finally
+        {
+            _fitting = false;
+        }
+    }
+
     private bool _serverReady;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool ServerReady
@@ -43,7 +168,11 @@ public partial class ReconnectGroup
     private void chkReconnectWhenReady_CheckedChanged(object? sender, EventArgs e)
     {
         _reconnectWhenReady = chkReconnectWhenReady.Checked;
+        ReconnectWhenReadyChanged?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>"Reconnect when ready" was ticked or unticked.</summary>
+    public event EventHandler? ReconnectWhenReadyChanged;
 
     private bool _reconnectWhenReady;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -130,14 +259,10 @@ public partial class ReconnectGroup
         }
     }
 
-    public void ReconnectGroupLoad(object? sender, EventArgs e)
-    {
-        ApplyLanguage();
-    }
-
     private void ApplyLanguage()
     {
-        grpAutomaticReconnect.Text = Language.strGroupboxAutomaticReconnect;
+        grpDisconnected.Text = Language.strGroupboxDisconnected;
+        lblHint.Text = Language.strRdpFatalErrorHint;
         btnClose.Text = Language.strButtonClose;
         lblServerStatus.Text = Language.strLabelServerStatus;
         chkReconnectWhenReady.Text = Language.strCheckboxReconnectWhenReady;

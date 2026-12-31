@@ -51,6 +51,22 @@ public class RdpDisplayScaleTests
     }
 
     /// <summary>
+    /// A scale exactly half-way between two permitted values takes the smaller one.
+    /// </summary>
+    /// <remarks>
+    /// 115 DPI is 120%, as far from 100 as from 140; 154 DPI is 160%, as far from 140 as from
+    /// 180. Neither is a Windows scaling step, but a custom scale can land on one, and the
+    /// choice should not depend on which way a comparison happens to be written.
+    /// </remarks>
+    [TestCase(115, 100u)]
+    [TestCase(154, 140u)]
+    public void AScaleHalfWayBetweenTwoPermittedValuesTakesTheSmaller(int dpi, uint expected)
+    {
+        Assume.That(Math.Abs((int)RdpDisplayScale.DesktopScaleFactor(dpi) - (int)expected), Is.EqualTo(20));
+        Assert.That(RdpDisplayScale.DeviceScaleFactor(dpi), Is.EqualTo(expected));
+    }
+
+    /// <summary>
     /// The protocol permits exactly three device scale factors, and ignores the desktop scale
     /// factor as well when given a fourth.
     /// </summary>

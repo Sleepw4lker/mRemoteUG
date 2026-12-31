@@ -6,7 +6,6 @@
  * http://creativecommons.org/publicdomain/mark/1.0/
  */
 
-using System.Security;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -25,6 +24,7 @@ namespace mRemoteUG.Security.SymmetricEncryption;
 public class AeadCryptographyProvider : ICryptographyProvider
 {
     private readonly Encoding _encoding;
+    private readonly Func<int, byte[]> _randomBytes;
 
     //Preconfigured Encryption Parameters
     // 96 bits. AesGcm accepts no other nonce size; see the remarks on the class.
@@ -38,11 +38,6 @@ public class AeadCryptographyProvider : ICryptographyProvider
     protected virtual int MinPasswordLength { get; set; } = 1;
 
 
-    public int BlockSizeInBytes
-    {
-        get { return 16; }
-    }
-
     public BlockCipherEngines CipherEngine
     {
         get { return BlockCipherEngines.AES; }
@@ -54,18 +49,36 @@ public class AeadCryptographyProvider : ICryptographyProvider
     }
 
     public AeadCryptographyProvider()
+        : this(Encoding.UTF8)
     {
-        _encoding = Encoding.UTF8;
     }
 
     public AeadCryptographyProvider(Encoding encoding)
+        : this(encoding, RandomNumberGenerator.GetBytes)
     {
-        _encoding = encoding;
     }
 
-    public string Encrypt(string plainText, SecureString encryptionKey)
+    /// <summary>
+    /// Takes the source of the salts and nonces, so that a test can fix them and compare a saved
+    /// file with a committed one byte for byte (#323).
+    /// </summary>
+    /// <remarks>
+    /// Internal and test-only: a fixed nonce under a fixed key is exactly what GCM must never
+    /// see, so nothing outside the tests may choose it.
+    /// </remarks>
+    internal AeadCryptographyProvider(Encoding encoding, Func<int, byte[]> randomBytes)
     {
-        string encryptedText = SimpleEncryptWithPassword(plainText, encryptionKey.ConvertToUnsecureString());
+        ArgumentNullException.ThrowIfNull(encoding);
+
+        ArgumentNullException.ThrowIfNull(randomBytes);
+
+        _encoding = encoding;
+        _randomBytes = randomBytes;
+    }
+
+    public string Encrypt(string plainText, string encryptionKey)
+    {
+        string encryptedText = SimpleEncryptWithPassword(plainText, encryptionKey);
         return encryptedText;
     }
 
@@ -76,9 +89,30 @@ public class AeadCryptographyProvider : ICryptographyProvider
             return ""; //throw new ArgumentException(@"Secret Message Required!", nameof(secretMessage));
         }
 
-        byte[] plainText = _encoding.GetBytes(secretMessage);
-        byte[] cipherText = SimpleEncryptWithPassword(plainText, password, nonSecretPayload);
-        return Convert.ToBase64String(cipherText);
+        byte[] plainText = EncodePlainText(secretMessage);
+        try
+        {
+            byte[] cipherText = SimpleEncryptWithPassword(plainText, password, nonSecretPayload);
+            return Convert.ToBase64String(cipherText);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plainText);
+        }
+    }
+
+    /// <summary>Encodes the plain text for encryption; the caller zeroes the array after use.</summary>
+    /// <remarks>Virtual for the same reason as <see cref="DeriveKey"/>.</remarks>
+    protected virtual byte[] EncodePlainText(string plainText)
+    {
+        return _encoding.GetBytes(plainText);
+    }
+
+    /// <summary>Decodes the decrypted bytes; the caller zeroes the array afterwards.</summary>
+    /// <remarks>Virtual for the same reason as <see cref="DeriveKey"/>.</remarks>
+    protected virtual string DecodePlainText(byte[] plainText)
+    {
+        return _encoding.GetString(plainText);
     }
 
     private byte[] SimpleEncryptWithPassword(byte[] secretMessage, string password, byte[]? nonSecretPayload = null)
@@ -101,16 +135,31 @@ public class AeadCryptographyProvider : ICryptographyProvider
         //Use Random Salt to minimize pre-generated weak password attacks.
         byte[] salt = GenerateSalt();
 
-        //Generate Key
-        var keyDerivationFunction = new Pkcs5S2KeyGenerator(KeyBitSize, KeyDerivationIterations);
-        byte[] key = keyDerivationFunction.DeriveKey(password, salt);
-
         //Create Full Non Secret Payload
         byte[] payload = new byte[salt.Length + nonSecretPayload.Length];
         Array.Copy(nonSecretPayload, payload, nonSecretPayload.Length);
         Array.Copy(salt, 0, payload, nonSecretPayload.Length, salt.Length);
 
-        return SimpleEncrypt(secretMessage, key, payload);
+        byte[] key = DeriveKey(password, salt);
+        try
+        {
+            return SimpleEncrypt(secretMessage, key, payload);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
+    }
+
+    /// <summary>Derives the AES key from the password; the caller zeroes it after use.</summary>
+    /// <remarks>
+    /// Virtual so that a test can keep a reference to the array and see that it was zeroed,
+    /// which is not observable any other way.
+    /// </remarks>
+    protected virtual byte[] DeriveKey(string password, byte[] salt)
+    {
+        var keyDerivationFunction = new Pkcs5S2KeyGenerator(KeyBitSize, KeyDerivationIterations);
+        return keyDerivationFunction.DeriveKey(password, salt);
     }
 
     private byte[] SimpleEncrypt(byte[] secretMessage, byte[] key, byte[]? nonSecretPayload = null)
@@ -156,7 +205,7 @@ public class AeadCryptographyProvider : ICryptographyProvider
     }
 
 
-    public string Decrypt(string cipherText, SecureString decryptionKey)
+    public string Decrypt(string cipherText, string decryptionKey)
     {
         string decryptedText = SimpleDecryptWithPassword(cipherText, decryptionKey);
         return decryptedText;
@@ -164,7 +213,7 @@ public class AeadCryptographyProvider : ICryptographyProvider
 
     private string SimpleDecryptWithPassword(
         string encryptedMessage,
-        SecureString decryptionKey,
+        string decryptionKey,
         int nonSecretPayloadLength = 0)
     {
         if (string.IsNullOrWhiteSpace(encryptedMessage))
@@ -173,11 +222,15 @@ public class AeadCryptographyProvider : ICryptographyProvider
         }
 
         byte[] cipherText = Convert.FromBase64String(encryptedMessage);
-        byte[] plainText = SimpleDecryptWithPassword(
-            cipherText,
-            decryptionKey.ConvertToUnsecureString(),
-            nonSecretPayloadLength);
-        return _encoding.GetString(plainText);
+        byte[] plainText = SimpleDecryptWithPassword(cipherText, decryptionKey, nonSecretPayloadLength);
+        try
+        {
+            return DecodePlainText(plainText);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plainText);
+        }
     }
 
     private byte[] SimpleDecryptWithPassword(byte[] encryptedMessage, string password, int nonSecretPayloadLength = 0)
@@ -201,11 +254,15 @@ public class AeadCryptographyProvider : ICryptographyProvider
         byte[] salt = new byte[SaltBitSize / 8];
         Array.Copy(encryptedMessage, nonSecretPayloadLength, salt, 0, salt.Length);
 
-        //Generate Key
-        var keyDerivationFunction = new Pkcs5S2KeyGenerator(KeyBitSize, KeyDerivationIterations);
-        byte[] key = keyDerivationFunction.DeriveKey(password, salt);
-
-        return SimpleDecrypt(encryptedMessage, key, salt.Length + nonSecretPayloadLength);
+        byte[] key = DeriveKey(password, salt);
+        try
+        {
+            return SimpleDecrypt(encryptedMessage, key, salt.Length + nonSecretPayloadLength);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
     }
 
     private byte[] SimpleDecrypt(byte[] encryptedMessage, byte[] key, int nonSecretPayloadLength = 0)
@@ -253,7 +310,9 @@ public class AeadCryptographyProvider : ICryptographyProvider
             {
                 // AuthenticationTagMismatchException for a wrong key or tampered bytes, and
                 // ArgumentException-shaped failures never reach here - a truncated envelope is
-                // caught by the cipherTextLength check above.
+                // caught by the cipherTextLength check above. AesGcm is documented to clear
+                // plainText on a tag mismatch; this wipe does not rely on that.
+                CryptographicOperations.ZeroMemory(plainText);
                 throw new EncryptionException(Language.strErrorDecryptionFailed, e);
             }
 
@@ -266,10 +325,11 @@ public class AeadCryptographyProvider : ICryptographyProvider
         return GenerateRandomBytes(SaltBitSize / 8);
     }
 
-    private static byte[] GenerateRandomBytes(int count)
+    private byte[] GenerateRandomBytes(int count)
     {
-        // RandomNumberGenerator.GetBytes replaces RNGCryptoServiceProvider, which is
-        // obsolete (SYSLIB0023). Same source of randomness, no disposable to manage.
-        return RandomNumberGenerator.GetBytes(count);
+        // RandomNumberGenerator.GetBytes (the default source) replaces
+        // RNGCryptoServiceProvider, which is obsolete (SYSLIB0023). Same source of randomness,
+        // no disposable to manage.
+        return _randomBytes(count);
     }
 }

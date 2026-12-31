@@ -6,12 +6,16 @@ namespace mRemoteUG.Tree;
 public class OpenConnectionClickHandler : ITreeNodeClickHandler<ConnectionInfo>
 {
     private readonly IConnectionInitiator _connectionInitiator;
+    private readonly ConnectionInfo.Force _force;
 
-    public OpenConnectionClickHandler(IConnectionInitiator connectionInitiator)
+    public OpenConnectionClickHandler(
+        IConnectionInitiator connectionInitiator,
+        ConnectionInfo.Force force = ConnectionInfo.Force.None)
     {
         ArgumentNullException.ThrowIfNull(connectionInitiator);
 
         _connectionInitiator = connectionInitiator;
+        _force = force;
     }
 
     public void Execute(ConnectionInfo clickedNode)
@@ -24,6 +28,6 @@ public class OpenConnectionClickHandler : ITreeNodeClickHandler<ConnectionInfo>
             return;
         }
 
-        _connectionInitiator.OpenConnection(clickedNode);
+        _connectionInitiator.OpenConnection(clickedNode, _force);
     }
 }

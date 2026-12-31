@@ -46,7 +46,9 @@ public class ProtocolFactory
                     string.Format(
                         CultureInfo.CurrentCulture,
                         Language.strProtocolNotSupported,
-                        connectionInfo.Protocol));
+                        connectionInfo.Protocol),
+                    MessageBoxKind.UserAction,
+                    ConnectionInitiator.OpenFailedHeading(connectionInfo));
                 return null;
         }
     }

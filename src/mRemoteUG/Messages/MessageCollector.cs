@@ -1,5 +1,7 @@
 using System.Collections;
 using System.Collections.Specialized;
+
+using mRemoteUG.Tools;
 // ReSharper disable ArrangeAccessorOwnerBody
 
 namespace mRemoteUG.Messages;
@@ -23,10 +25,9 @@ public class MessageCollector : INotifyCollectionChanged
     /// How many messages are kept. Older ones are dropped as newer ones arrive.
     /// </summary>
     /// <remarks>
-    /// The list was never trimmed and ClearMessages had no caller outside its own test, so
-    /// every message text stayed reachable for the life of the process - and under
-    /// --verbose, with several sessions opening and closing, that is tens of thousands of
-    /// strings.
+    /// The list used to be trimmed by nothing, so every message text stayed reachable for
+    /// the life of the process - and under --verbose, with several sessions opening and
+    /// closing, that is tens of thousands of strings.
     /// <para>
     /// The cap is large on purpose. SubscribeAndReplay hands the backlog to writers that
     /// attach later than the first messages are reported, so it has to stay well above
@@ -49,10 +50,24 @@ public class MessageCollector : INotifyCollectionChanged
         _messageList = new List<IMessage>();
     }
 
-    public void AddMessage(MessageClass messageClass, string messageText, bool onlyLog = false)
+    public void AddMessage(MessageClass messageClass, string messageText)
     {
-        var message = new Message(messageClass, messageText, onlyLog);
+        var message = new Message(messageClass, messageText);
         AddMessage(message);
+    }
+
+    /// <summary>Reports a message that is also shown in a message box, as <paramref name="box"/>.</summary>
+    /// <param name="messageClass">How serious it is; also the box's icon.</param>
+    /// <param name="messageText">The text, for the log and the box.</param>
+    /// <param name="box">What the box is about.</param>
+    /// <param name="boxHeading">See <see cref="IMessage.BoxHeading"/>.</param>
+    public void AddMessage(
+        MessageClass messageClass,
+        string messageText,
+        MessageBoxKind box,
+        string? boxHeading = null)
+    {
+        AddMessage(new Message(messageClass, messageText) { BoxKind = box, BoxHeading = boxHeading });
     }
 
     public void AddMessage(IMessage message)
@@ -96,8 +111,8 @@ public class MessageCollector : INotifyCollectionChanged
     /// </summary>
     /// <remarks>
     /// The text is the short, readable form - the message and the reason, down the
-    /// InnerException chain - because that is what the notification list and the pop-up show,
-    /// and a stack trace in a message box is no use to anyone. The exception travels alongside
+    /// InnerException chain - because that is what a message box shows, and a
+    /// stack trace in a message box is no use to anyone. The exception travels alongside
     /// it so the log can render the whole thing: type, message, stack and every inner
     /// exception. Flattening it here used to mean choosing between the inner chain and the
     /// stack, and whichever this method picked, the other was gone for good.
@@ -105,20 +120,58 @@ public class MessageCollector : INotifyCollectionChanged
     public void AddExceptionMessage(
         string message,
         Exception ex,
-        MessageClass msgClass = MessageClass.ErrorMsg,
-        bool logOnly = true)
+        MessageClass msgClass = MessageClass.ErrorMsg)
     {
         string text = message + Environment.NewLine + Tools.MiscTools.GetExceptionMessageRecursive(ex);
-        AddMessage(new Message(msgClass, text, logOnly, ex));
+        AddMessage(new Message(msgClass, text, ex));
     }
 
-    public void ClearMessages()
+    /// <summary>
+    /// Reports <paramref name="ex"/>, and shows the message and the reason in a message box, as
+    /// <paramref name="box"/>. With <see cref="MessageBoxKind.None"/> it is only logged.
+    /// </summary>
+    public void AddExceptionMessage(
+        string message,
+        Exception ex,
+        MessageBoxKind box,
+        string? boxHeading = null)
     {
-        lock (_gate)
+        string text = message + Environment.NewLine + MiscTools.GetExceptionMessageRecursive(ex);
+        AddMessage(new Message(MessageClass.ErrorMsg, text, ex)
         {
-            _messageList.Clear();
-            _collected.Clear();
-        }
+            BoxKind = box,
+            BoxHeading = boxHeading,
+        });
+    }
+
+    private int _messageBoxHolds;
+
+    /// <summary>Whether something holds the message boxes back (<see cref="HoldMessageBoxes"/>).</summary>
+    public bool MessageBoxesHeld => Volatile.Read(ref _messageBoxHolds) > 0;
+
+    /// <summary>Raised when the last hold on the message boxes ends.</summary>
+    public event EventHandler? MessageBoxesReleased;
+
+    /// <summary>
+    /// Holds every message box back until the returned object is disposed, so that everything one
+    /// action reports is shown together, when it is done. Holds may nest.
+    /// </summary>
+    /// <remarks>
+    /// Posting alone does not do that: opening an RDP Session pumps messages while it waits for
+    /// the control, and a dialog of the action's own pumps too, so a posted box would open in the
+    /// middle of the action.
+    /// </remarks>
+    public IDisposable HoldMessageBoxes()
+    {
+        return new DisposableAction(
+            () => Interlocked.Increment(ref _messageBoxHolds),
+            () =>
+            {
+                if (Interlocked.Decrement(ref _messageBoxHolds) == 0)
+                {
+                    MessageBoxesReleased?.Invoke(this, EventArgs.Empty);
+                }
+            });
     }
 
     /// <summary>

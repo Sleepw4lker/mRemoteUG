@@ -1,6 +1,5 @@
 using System.Reflection;
 
-using mRemoteUG.App;
 using mRemoteUG.Connection;
 using mRemoteUG.Container;
 using mRemoteUG.Tests.TestHelpers;
@@ -66,12 +65,12 @@ public class ConnectionInfoRootInheritanceTests
         TrySet(root, property, rootValue);
 
         FlagFor(property).SetValue(node.Inheritance, true);
-        int before = ErrorCount();
+        using var recorder = new MessageRecorder();
 
         object? read = property.GetValue(node);
 
         Assert.That(read, Is.EqualTo(ownValue), "the root's value was inherited");
-        Assert.That(ErrorCount(), Is.EqualTo(before), "an inheritance error was logged");
+        Assert.That(ErrorCount(recorder), Is.Zero, "an inheritance error was logged");
     }
 
     private static void TrySet(object target, PropertyInfo property, object value)
@@ -86,8 +85,8 @@ public class ConnectionInfoRootInheritanceTests
         }
     }
 
-    private static int ErrorCount() =>
-        Runtime.MessageCollector.Messages.Count(m => m.Text != null && m.Text.Contains(ErrorText));
+    private static int ErrorCount(MessageRecorder recorder) =>
+        recorder.Messages.Count(m => m.Text != null && m.Text.Contains(ErrorText));
 
     private static PropertyInfo FlagFor(PropertyInfo property)
     {

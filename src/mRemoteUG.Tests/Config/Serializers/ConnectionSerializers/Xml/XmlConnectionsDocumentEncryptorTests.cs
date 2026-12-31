@@ -4,8 +4,7 @@ using mRemoteUG.Config.Serializers.Xml;
 using mRemoteUG.Connection;
 using mRemoteUG.Container;
 using mRemoteUG.Security;
-using mRemoteUG.Security.Factories;
-using mRemoteUG.Tree;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.Tree.Root;
 
 using NUnit.Framework;
@@ -19,28 +18,24 @@ public class XmlConnectionsDocumentEncryptorTests
 
     public XmlConnectionsDocumentEncryptorTests()
     {
-        ConnectionTreeModel connectionTreeModel = SetupConnectionTreeModel();
-        ICryptographyProvider cryptoProvider =
-            new CryptoProviderFactory(BlockCipherEngines.AES, BlockCipherModes.GCM).Build();
-        var connectionNodeSerializer = new XmlConnectionNodeSerializer(
-            cryptoProvider,
-            connectionTreeModel.RootNodes.OfType<RootNodeInfo>().First().PasswordString.ConvertToSecureString(),
-            new SaveFilter());
-        _originalDocument = new XmlConnectionsDocumentCompiler(cryptoProvider, connectionNodeSerializer)
-            .CompileDocument(connectionTreeModel, false);
-        _documentEncryptor = new XmlConnectionsDocumentEncryptor(cryptoProvider);
+        RootNodeInfo rootNode = SetupRootNode();
+        IConnectionsFileCryptography fileCryptography = TestFileCryptography.ConfVersion29(rootNode.PasswordString);
+        var connectionNodeSerializer = new XmlConnectionNodeSerializer(fileCryptography, new SaveFilter());
+        _originalDocument = new XmlConnectionsDocumentCompiler(fileCryptography, connectionNodeSerializer)
+            .CompileDocument(rootNode);
+        _documentEncryptor = new XmlConnectionsDocumentEncryptor(TestFileCryptography.ConfVersion29("mR3m"));
     }
 
     [Test]
     public void RootNodeValueIsEncrypted()
     {
         XDocument encryptedDocument =
-            _documentEncryptor.EncryptDocument(_originalDocument, "mR3m".ConvertToSecureString());
+            _documentEncryptor.EncryptDocument(_originalDocument);
         string? encryptedContent = encryptedDocument.Root?.Value;
         Assert.That(encryptedContent, Is.Not.EqualTo(string.Empty));
     }
 
-    private static ConnectionTreeModel SetupConnectionTreeModel()
+    private static RootNodeInfo SetupRootNode()
     {
         /*
          * Root
@@ -53,7 +48,6 @@ public class XmlConnectionsDocumentEncryptorTests
          *           |--- con3
          *           L--- con4
          */
-        var connectionTreeModel = new ConnectionTreeModel();
         var rootNode = new RootNodeInfo(RootNodeType.Connection);
         var folder1 = new ContainerInfo { Name = "folder1" };
         var folder2 = new ContainerInfo { Name = "folder2" };
@@ -71,7 +65,6 @@ public class XmlConnectionsDocumentEncryptorTests
         folder2.AddChild(folder3);
         folder3.AddChild(con3);
         folder3.AddChild(con4);
-        connectionTreeModel.AddRootNode(rootNode);
-        return connectionTreeModel;
+        return rootNode;
     }
 }

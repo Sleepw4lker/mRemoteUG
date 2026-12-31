@@ -1,6 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Security;
 
 using mRemoteUG.App;
 using mRemoteUG.Config.DataProviders;
@@ -16,11 +15,11 @@ namespace mRemoteUG.Config.Import;
 // ReSharper disable once InconsistentNaming
 public class MRemoteNGXmlImporter : IConnectionImporter<string>
 {
-    private readonly Func<string, SecureString?> _passwordRequestor;
+    private readonly Func<string, string?> _passwordRequestor;
 
     /// <param name="passwordRequestor">Asks for the password of a file protected with one of its own,
     /// called with the file name. Null is the user cancelling.</param>
-    public MRemoteNGXmlImporter(Func<string, SecureString?> passwordRequestor)
+    public MRemoteNGXmlImporter(Func<string, string?> passwordRequestor)
     {
         ArgumentNullException.ThrowIfNull(passwordRequestor);
         _passwordRequestor = passwordRequestor;
@@ -31,17 +30,12 @@ public class MRemoteNGXmlImporter : IConnectionImporter<string>
                                      + "a cached CompositeFormat would freeze the UI language.")]
     public void Import(string fileName, ContainerInfo destinationContainer)
     {
-        if (fileName == null)
-        {
-            Runtime.MessageCollector.AddMessage(MessageClass.ErrorMsg, "Unable to import file. File path is null.");
-            return;
-        }
-
         if (!File.Exists(fileName))
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                $"Unable to import file. File does not exist. Path: {fileName}");
+                $"Unable to import file. File does not exist. Path: {fileName}",
+                MessageBoxKind.UserAction);
             return;
         }
 
@@ -50,9 +44,9 @@ public class MRemoteNGXmlImporter : IConnectionImporter<string>
         // The deserializer returns null both when the user cancels the prompt and when no answer
         // was the password; only the prompt itself can tell the two apart.
         bool cancelled = false;
-        SecureString? RequestPassword()
+        string? RequestPassword()
         {
-            SecureString? password = _passwordRequestor(fileName);
+            string? password = _passwordRequestor(fileName);
             cancelled |= password == null;
             return password;
         }

@@ -2,12 +2,10 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Net.NetworkInformation;
-using System.Security;
 
 using mRemoteUG.App;
 using mRemoteUG.Connection;
 using mRemoteUG.Messages;
-using mRemoteUG.Security;
 using mRemoteUG.Tools;
 using mRemoteUG.Tree.Root;
 using mRemoteUG.UI.Controls.FilteredPropertyGrid;
@@ -199,7 +197,6 @@ public class ConfigWindow : BaseWindow
         HideOnClose = true;
         Icon = Resources.Config_Icon;
         Name = "ConfigWindow";
-        TabText = @"Config";
         Text = @"Config";
         PropertyGridContextMenu.ResumeLayout(false);
         ResumeLayout(false);
@@ -313,16 +310,46 @@ public class ConfigWindow : BaseWindow
     public ConfigWindow()
     {
         InitializeComponent();
+        // After InitializeComponent attached PropertyGridContextMenu_Opening, so the pass runs
+        // after it.
+        ToolStripItems.HideRedundantSeparatorsOnOpening(PropertyGridContextMenu);
+        ToolStripItems.HideRedundantSeparatorsOnOpening(CMenIcons);
+        Disposed += ConfigWindow_Disposed;
+    }
+
+    /// <summary>
+    /// Disposes the components container, and with it the two context menus. They are not
+    /// part of the control tree, so the base class does not reach them (#355).
+    /// </summary>
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _components.Dispose();
+        }
+
+        base.Dispose(disposing);
     }
     #endregion
 
     #region Public Methods
 
+    protected override void OnGotFocus(EventArgs e)
+    {
+        base.OnGotFocus(e);
+
+        // Only reached while no control in the window has had the focus yet, as in the tree's window.
+        FocusContent();
+    }
+
+    internal override void FocusContent() => _pGrid.Focus();
+
     protected override bool ProcessCmdKey(ref System.Windows.Forms.Message msg, Keys keyData)
     {
         // Main form handle command key events
         // Adapted from http://kiwigis.blogspot.com/2009/05/adding-tab-key-support-to-propertygrid.html
-        if ((keyData & Keys.KeyCode) != Keys.Tab)
+        // With Ctrl the key switches Tabs, and is not for the grid.
+        if (keyData is not (Keys.Tab or (Keys.Shift | Keys.Tab)))
         {
             return base.ProcessCmdKey(ref msg, keyData);
         }
@@ -391,7 +418,12 @@ public class ConfigWindow : BaseWindow
         return gridItems.Any(item => item.GridItemType == GridItemType.Property);
     }
 
-    private static GridItem? FindPreviousGridItemProperty(List<GridItem> gridItems, GridItem startItem)
+    /// <summary>
+    /// The property Shift+Tab moves to from <paramref name="startItem"/>: the previous one in
+    /// <paramref name="gridItems"/>, wrapping round from the first to the last, skipping
+    /// categories. Internal for the tests.
+    /// </summary>
+    internal static GridItem? FindPreviousGridItemProperty(List<GridItem> gridItems, GridItem startItem)
     {
         if (gridItems.Count == 0 || startItem == null)
         {
@@ -442,7 +474,12 @@ public class ConfigWindow : BaseWindow
         return !previousIndexValid ? null : gridItems[previousIndex];
     }
 
-    private static GridItem? FindNextGridItemProperty(List<GridItem> gridItems, GridItem startItem)
+    /// <summary>
+    /// The property Tab moves to from <paramref name="startItem"/>: the next one in
+    /// <paramref name="gridItems"/>, wrapping round from the last to the first, skipping
+    /// categories. Internal for the tests.
+    /// </summary>
+    internal static GridItem? FindNextGridItemProperty(List<GridItem> gridItems, GridItem startItem)
     {
         if (gridItems.Count == 0 || startItem == null)
         {
@@ -527,8 +564,7 @@ public class ConfigWindow : BaseWindow
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                Language.strConfigPropertyGridObjectFailed + Environment.NewLine + ex.Message,
-                true);
+                Language.strConfigPropertyGridObjectFailed + Environment.NewLine + ex.Message);
         }
     }
     #endregion
@@ -543,7 +579,6 @@ public class ConfigWindow : BaseWindow
         _btnIcon.Text = Language.strButtonIcon;
         _btnHostStatus.Text = Language.strStatus;
         Text = Language.strMenuConfig;
-        TabText = Language.strMenuConfig;
         _propertyGridContextMenuShowHelpText.Text = Language.strMenuShowHelpText;
     }
 
@@ -551,36 +586,12 @@ public class ConfigWindow : BaseWindow
     {
         try
         {
-            var customToolStrip = new ToolStrip();
-            customToolStrip.Items.Add(_btnShowProperties);
-            customToolStrip.Items.Add(_btnShowInheritance);
-            customToolStrip.Items.Add(_btnShowDefaultProperties);
-            customToolStrip.Items.Add(_btnShowDefaultInheritance);
-            customToolStrip.Items.Add(_btnHostStatus);
-            customToolStrip.Items.Add(_btnIcon);
-            customToolStrip.Show();
-
-            var propertyGridToolStrip = new ToolStrip();
-
-            ToolStrip? toolStrip = null;
-            foreach (Control control in _pGrid.Controls)
-            {
-                toolStrip = control as ToolStrip;
-                if (toolStrip == null)
-                {
-                    continue;
-                }
-
-                propertyGridToolStrip = toolStrip;
-                break;
-            }
-
-            if (toolStrip == null)
+            ToolStrip? propertyGridToolStrip = _pGrid.Controls.OfType<ToolStrip>().FirstOrDefault();
+            if (propertyGridToolStrip == null)
             {
                 Runtime.MessageCollector.AddMessage(
                     MessageClass.ErrorMsg,
-                    Language.strCouldNotFindToolStripInFilteredPropertyGrid,
-                    true);
+                    Language.strCouldNotFindToolStripInFilteredPropertyGrid);
                 return;
             }
 
@@ -596,21 +607,42 @@ public class ConfigWindow : BaseWindow
 
             StyleFrameworkSortButtons(propertyGridToolStrip, _originalPropertyGridToolStripItemCount);
 
-            int expectedToolStripItemCount = _originalPropertyGridToolStripItemCount + customToolStrip.Items.Count;
+            // Appended straight onto the grid's strip. This used to build a ToolStrip to hold
+            // them and ToolStripManager.Merge it in, plus a placeholder strip, on every call,
+            // and this runs again on every system colour change. Neither strip was disposed,
+            // and both stayed alive: measured, two live strips more per colour change.
+            ToolStripItem[] ours =
+            [
+                _btnShowProperties, _btnShowInheritance, _btnShowDefaultProperties,
+                _btnShowDefaultInheritance, _btnHostStatus, _btnIcon,
+            ];
+            int expectedToolStripItemCount = _originalPropertyGridToolStripItemCount + ours.Length;
             if (propertyGridToolStrip.Items.Count == expectedToolStripItemCount)
             {
                 return;
             }
 
-            propertyGridToolStrip.AllowMerge = true;
-            ToolStripManager.Merge(customToolStrip, propertyGridToolStrip);
+            propertyGridToolStrip.SuspendLayout();
+            try
+            {
+                // A button still on the strip would otherwise be listed twice.
+                foreach (ToolStripItem item in ours)
+                {
+                    propertyGridToolStrip.Items.Remove(item);
+                }
+
+                propertyGridToolStrip.Items.AddRange(ours);
+            }
+            finally
+            {
+                propertyGridToolStrip.ResumeLayout();
+            }
         }
         catch (Exception ex)
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                Language.strConfigUiLoadFailed + Environment.NewLine + ex.Message,
-                true);
+                Language.strConfigUiLoadFailed + Environment.NewLine + ex.Message);
         }
     }
 
@@ -715,7 +747,11 @@ public class ConfigWindow : BaseWindow
         AddToolStripItems();
     }
 
-    private void PGrid_PropertyValueChanged(object? s, PropertyValueChangedEventArgs e)
+    /// <summary>
+    /// The side effects of an edit in the grid; internal so a test can raise it with an item of
+    /// its own, since a grid raises it only for an edit made through its own editors.
+    /// </summary>
+    internal void PGrid_PropertyValueChanged(object? s, PropertyValueChangedEventArgs e)
     {
         try
         {
@@ -728,8 +764,7 @@ public class ConfigWindow : BaseWindow
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                Language.strConfigPropertyGridValueFailed + Environment.NewLine + ex.Message,
-                true);
+                Language.strConfigPropertyGridValueFailed + Environment.NewLine + ex.Message);
         }
     }
 
@@ -785,30 +820,44 @@ public class ConfigWindow : BaseWindow
             return;
         }
 
-        if (e.ChangedItem?.PropertyDescriptor?.Name != "Password")
+        if (e.ChangedItem?.PropertyDescriptor?.Name != nameof(RootNodeInfo.Password))
         {
             return;
         }
 
+        ApplyRootPasswordChange(
+            rootInfo,
+            () => MiscTools.PasswordDialog(Path.GetFileName(ConnectionsService.GetStartupConnectionFileName())),
+            Runtime.ConnectionsService);
+    }
+
+    /// <summary>
+    /// Completes a change the property grid has made to the root's Password flag: asks for the
+    /// password when the flag was turned on, and saves the file through
+    /// <see cref="ConnectionsService.ChangeFilePassword"/>, as the Key slots dialog does.
+    /// </summary>
+    /// <param name="rootInfo">The root, with the flag already set by the grid.</param>
+    /// <param name="askForPassword">The password dialog; null or empty when it was cancelled.</param>
+    /// <param name="connectionsService">The service that saves the file.</param>
+    internal static void ApplyRootPasswordChange(
+        RootNodeInfo rootInfo,
+        Func<string?> askForPassword,
+        ConnectionsService connectionsService)
+    {
+        string? password = null;
         if (rootInfo.Password)
         {
-            string passwordName = Path.GetFileName(ConnectionsService.GetStartupConnectionFileName());
-
-            SecureString? password = MiscTools.PasswordDialog(passwordName);
+            password = askForPassword();
 
             // operation cancelled, dont set a password
-            if (password == null || password.Length == 0)
+            if (string.IsNullOrEmpty(password))
             {
                 rootInfo.Password = false;
                 return;
             }
+        }
 
-            rootInfo.PasswordString = password.ConvertToUnsecureString();
-        }
-        else
-        {
-            rootInfo.PasswordString = "";
-        }
+        connectionsService.ChangeFilePassword(rootInfo, password);
     }
 
     private void UpdateInheritanceNode()
@@ -840,8 +889,7 @@ public class ConfigWindow : BaseWindow
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                Language.strConfigPropertyGridHideItemsFailed + Environment.NewLine + ex.Message,
-                true);
+                Language.strConfigPropertyGridHideItemsFailed + Environment.NewLine + ex.Message);
         }
     }
 
@@ -976,8 +1024,7 @@ public class ConfigWindow : BaseWindow
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                Language.strConfigPropertyGridButtonIconClickFailed + Environment.NewLine + ex.Message,
-                true);
+                Language.strConfigPropertyGridButtonIconClickFailed + Environment.NewLine + ex.Message);
         }
     }
 
@@ -1016,8 +1063,7 @@ public class ConfigWindow : BaseWindow
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                Language.strConfigPropertyGridMenuClickFailed + Environment.NewLine + ex.Message,
-                true);
+                Language.strConfigPropertyGridMenuClickFailed + Environment.NewLine + ex.Message);
         }
     }
     #endregion
@@ -1065,18 +1111,42 @@ public class ConfigWindow : BaseWindow
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                Language.strConfigPropertyGridSetHostStatusFailed + Environment.NewLine + ex.Message,
-                true);
+                Language.strConfigPropertyGridSetHostStatusFailed + Environment.NewLine + ex.Message);
         }
     }
 
+    /// <summary>Whether a host status check is waiting to start, that is, whether the timer runs.</summary>
+    internal bool IsHostStatusPending => _hostStatusDebounce.Enabled;
+
+    /// <summary>The mark the host status button shows; exposed so a test can see it change.</summary>
+    internal Image? HostStatusImage => _btnHostStatus.Image;
+
+    /// <summary>The icon the toolbar shows for the connection; exposed so a test can see it change.</summary>
+    internal Image? IconImage => _btnIcon.Image;
+
     private async void HostStatusDebounceElapsed(object? sender, EventArgs e)
+    {
+        await CheckHostStatusAsync();
+    }
+
+    /// <summary>
+    /// The debounced check; internal, and a <see cref="Task"/>, so a test can run it without a
+    /// message loop and see it finish.
+    /// </summary>
+    internal async Task CheckHostStatusAsync()
     {
         _hostStatusDebounce.Stop();
 
+        // Defence in depth behind ConfigWindow_Disposed: a tick raised from the timer's window
+        // procedure on exit is past the application's exception handler (#350)
+        if (IsGone)
+        {
+            return;
+        }
+
         if (string.IsNullOrEmpty(_hostStatusTarget))
         {
-            _btnHostStatus.Image = HostStatusMark(Resources.HostStatus_Off);
+            ShowHostStatus(Resources.HostStatus_Off);
             return;
         }
 
@@ -1091,7 +1161,7 @@ public class ConfigWindow : BaseWindow
                                                      null, null, cancellation.Token);
                 if (!cancellation.IsCancellationRequested)
                 {
-                    _btnHostStatus.Image = HostStatusMark(reply.Status == IPStatus.Success
+                    ShowHostStatus(reply.Status == IPStatus.Success
                         ? Resources.HostStatus_On
                         : Resources.HostStatus_Off);
                 }
@@ -1107,7 +1177,7 @@ public class ConfigWindow : BaseWindow
             // something to report: it means the host is not up as far as we can tell.
             if (!cancellation.IsCancellationRequested)
             {
-                _btnHostStatus.Image = HostStatusMark(Resources.HostStatus_Off);
+                ShowHostStatus(Resources.HostStatus_Off);
             }
         }
         finally
@@ -1120,10 +1190,41 @@ public class ConfigWindow : BaseWindow
             cancellation.Dispose();
         }
     }
+
+    private bool IsGone => IsDisposed || Disposing;
+
+    /// <summary>
+    /// Puts a host status mark on the button, unless the window is gone: a ping answers up to
+    /// five seconds after it was sent, and the window may have been disposed in between.
+    /// </summary>
+    private void ShowHostStatus(Bitmap mark)
+    {
+        if (IsGone)
+        {
+            return;
+        }
+
+        _btnHostStatus.Image = HostStatusMark(mark);
+    }
+
+    /// <summary>
+    /// Stops the debounce and cancels a ping in flight. Neither is part of the control tree, so
+    /// disposing the window does not stop them, and on exit their tick or continuation would
+    /// arrive at a disposed window (#352).
+    /// </summary>
+    private void ConfigWindow_Disposed(object? sender, EventArgs e)
+    {
+        _hostStatusDebounce.Dispose();
+        _hostStatusCancellation?.Cancel();
+    }
     #endregion
 
     #region Event Handlers
-    private void PropertyGridContextMenu_Opening(object? sender, System.ComponentModel.CancelEventArgs e)
+    /// <summary>
+    /// Sets the context menu up for the row it opens on; internal so a test can raise it, since a
+    /// menu raises Opening only when it is shown.
+    /// </summary>
+    internal void PropertyGridContextMenu_Opening(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         try
         {

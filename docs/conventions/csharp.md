@@ -127,6 +127,58 @@ runs on its own, and takes hours:
   `dotnet tool run dotnet-stryker --config-file ../../build/stryker/mRemoteUG.json`. Add
   `--mutate "**/Some/File.cs"` to mutate one file in minutes rather than the whole project in hours.
   The report lands in `src/mRemoteUG/StrykerOutput/`, which git ignores.
+- **Bind a field to its local before the null test, not inside it**, in code worth measuring:
+  `ConnectionInfo? info = _info; if (info is null) { return; }` rather than
+  `if (_info is not { } info) { return; }`. Stryker compiles every mutant into one assembly, and a
+  mutation of the pattern (`is not` to `is`, `||` to `&&`) leaves the pattern's variable possibly
+  unassigned (CS0165). When Stryker cannot tell which mutation broke the build, its safe mode removes
+  every mutant of the method and counts them as compile errors, which count neither for nor against
+  the score: the method is no longer measured, and nothing says so but a `Safe Mode!` line in the
+  log. Both forms give the same nullable flow analysis (#219). Two other shapes do the same: an `out`
+  variable behind `||` (split the guard into two `if`s), and a local assigned inside a `try` whose
+  `catch` throws or continues (return the value from a static local function instead) (#390).
+
+#### Survivors accepted in UI code
+
+A survivor in UI code of one of these classes needs no test. A survivor ticket skips them, and a
+report reader can pass over them (#440):
+
+- **(a) Caption, tooltip, and log or message strings.** The text is read by a person, and a test
+  that pins it only repeats it.
+- **(b) Layout and painting calls:** `SuspendLayout`/`ResumeLayout`, `BeginUpdate`/`EndUpdate`,
+  `Invalidate`, `Refresh`. They change when a control draws, not what it holds, and no headless test
+  can see the difference.
+- **(c) `Dispose` and event unsubscription.** Leaving one out leaks rather than misbehaves, which a
+  unit test does not observe.
+- **(d) Cursor shape and icon choices.** Cosmetic, and checked by looking, not by a test.
+
+These are still worth a test:
+
+- **(e) `Enabled`/`Visible`/`Checked` assignments that encode a rule**, such as which menu items a
+  node type allows (#446). The rule is behaviour; that it shows as a property is incidental.
+- **(f) Event subscriptions that wire a user action** (`+=` on a Click or drop handler). Without one,
+  the button does nothing.
+- **(g) Anything that changes the model, a setting or a file.** That is what the user keeps.
+
+The log and message calls of (a) and the calls of (b) are left out of mutation by `ignore-methods`
+in `build/stryker/mRemoteUG.json`, so their mutants show as "Ignored" ("Removed by method filter")
+instead of surviving. Measured with Stryker.NET 5.0.0: it matches the method being *called*, by
+name, across the whole project, through `a.b.M()`, `a?.M()` and an unqualified `M()` alike, and
+drops every mutant inside the call, its string and Boolean arguments included. The method
+*containing* the call is still mutated. `*` is a wildcard, and a `Name.Method` pattern matches the
+receiver as written, not its type: `_pGrid.Refresh` leaves `Process.Refresh` in `PuttyBase.cs`
+measured, which a bare `Refresh` would not. The config lists `AddMessage`, `AddExceptionMessage` and
+`Debug.WriteLine`, not the logger's own `Debug`/`Info`/`Warn`/`Error`: those are called only in
+`TextLogMessageWriter`, which routes each message class to its level, and tests pin that.
+
+Class (c) stays documented only. Stryker matches by name across the whole project, and the RDP
+teardown order (ADR-0005, `DeferredControlDisposal`) depends on disposal that tests do pin; an
+unsubscription (`-=`) is not a call at all. The captions and tooltips of (a), and (d), are
+assignments, which `ignore-methods` cannot reach either: their survivors still appear, and are
+passed over by hand.
+
+The first full run after this change is the new baseline. Its score is not comparable with run 716
+or any run before it, because the ignored mutants leave the total.
 
 What is excluded from mutation, and why, is in the comments of `mutation.yml`. That includes
 `App/SelfTest.cs`: it only runs under `--selftest`, which the unit tests do not reach, so its roughly

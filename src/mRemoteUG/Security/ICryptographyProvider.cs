@@ -1,18 +1,18 @@
-using System.Security;
-
 namespace mRemoteUG.Security;
 
+/// <remarks>
+/// The password is a plain string, not a SecureString (ADR-0048). The key derived from it is
+/// zeroed as soon as it has been used.
+/// </remarks>
 public interface ICryptographyProvider
 {
-    int BlockSizeInBytes { get; }
-
     BlockCipherEngines CipherEngine { get; }
 
     BlockCipherModes CipherMode { get; }
 
     int KeyDerivationIterations { get; set; }
 
-    string Encrypt(string plainText, SecureString encryptionKey);
+    string Encrypt(string plainText, string encryptionKey);
 
     /// <summary>
     /// Decrypts the given text.
@@ -27,5 +27,5 @@ public interface ICryptographyProvider
     /// protected with another password". Damaged input (text that is not base64, an empty
     /// key) throws something else, and is not taken for a wrong password.
     /// </remarks>
-    string Decrypt(string cipherText, SecureString decryptionKey);
+    string Decrypt(string cipherText, string decryptionKey);
 }

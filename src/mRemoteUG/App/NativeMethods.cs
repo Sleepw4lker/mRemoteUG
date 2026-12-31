@@ -10,6 +10,31 @@ namespace mRemoteUG.App;
 public static class NativeMethods
 {
     #region Functions
+    /// <summary>
+    /// Writes a minidump of a process. On failure the last error is an HRESULT.
+    /// </summary>
+    [DllImport("dbghelp.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool MiniDumpWriteDump(
+        SafeHandle hProcess,
+        uint processId,
+        SafeHandle hFile,
+        MiniDumpType dumpType,
+        IntPtr exceptionParam,
+        IntPtr userStreamParam,
+        IntPtr callbackParam);
+
+    /// <summary>MINIDUMP_TYPE, the values used here. Without any, a dump holds the stacks and modules.</summary>
+    [Flags]
+    internal enum MiniDumpType : uint
+    {
+        Normal = 0x0,
+        WithHandleData = 0x4,
+        WithUnloadedModules = 0x20,
+        WithThreadInfo = 0x1000
+    }
+
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     internal static extern bool AppendMenu(IntPtr hMenu, int uFlags, IntPtr uIDNewItem, string? lpNewItem);
 
@@ -124,11 +149,24 @@ public static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern bool IsZoomed(IntPtr hWnd);
 
+    /// <summary>
+    /// Whether the window itself has WS_VISIBLE. <see cref="Control.Visible"/> is no substitute:
+    /// a form reads Visible = true throughout its Load handler, on screen or not.
+    /// </summary>
+    [DllImport("user32.dll")]
+    internal static extern bool IsWindowVisible(IntPtr hWnd);
+
     /// <summary>GetParent answers only for WS_CHILD windows; GA_PARENT gives the real parent of any window.</summary>
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
 
     internal const uint GA_PARENT = 1;
+
+    /// <summary>The top-level window a child belongs to, following parents only, not owners.</summary>
+    internal const uint GA_ROOT = 2;
+
+    [DllImport("kernel32.dll")]
+    internal static extern uint GetCurrentThreadId();
 
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
@@ -347,16 +385,7 @@ public static class NativeMethods
     #endregion
 
     #region ShowWindow
-    public const uint SW_HIDE = 0;
-    public const uint SW_SHOWNORMAL = 1;
-    public const uint SW_SHOWMINIMIZED = 2;
-    public const uint SW_SHOWMAXIMIZED = 3;
     public const uint SW_MAXIMIZE = 3;
-    public const uint SW_SHOWNOACTIVATE = 4;
-    public const uint SW_SHOW = 5;
-    public const uint SW_MINIMIZE = 6;
-    public const uint SW_SHOWMINNOACTIVE = 7;
-    public const uint SW_SHOWNA = 8;
     public const uint SW_RESTORE = 9;
     #endregion
 
@@ -372,93 +401,14 @@ public static class NativeMethods
     public const int SWP_NOMOVE = 0x2;
 
     /// <summary>
-    /// Retains the current Z order (ignores the hWndInsertAfter parameter).
-    /// </summary>
-    public const int SWP_NOZORDER = 0x4;
-
-    /// <summary>
-    /// Does not redraw changes. If this flag is set, no repainting of any kind occurs. This applies to the client area,
-    /// the nonclient area (including the title bar and scroll bars), and any part of the parent window uncovered as a
-    /// result of the window being moved. When this flag is set, the application must explicitly invalidate or redraw
-    /// any parts of the window and parent window that need redrawing.
-    /// </summary>
-    public const int SWP_NOREDRAW = 0x8;
-
-    /// <summary>
     /// Does not activate the window. If this flag is not set, the window is activated and moved to the top of either
     /// the topmost or non-topmost group (depending on the setting of the hWndInsertAfter parameter).
     /// </summary>
     public const int SWP_NOACTIVATE = 0x10;
-
-    /// <summary>
-    /// Draws a frame (defined in the window's class description) around the window.
-    /// </summary>
-    public const int SWP_DRAWFRAME = 0x20;
-
-    /// <summary>
-    /// Sends a WM_NCCALCSIZE message to the window, even if the window's size is not being changed. If this flag is not
-    /// specified, WM_NCCALCSIZE is sent only when the window's size is being changed.
-    /// </summary>
-    public const int SWP_FRAMECHANGED = 0x20;
-
-    /// <summary>
-    /// Displays the window.
-    /// </summary>
-    public const int SWP_SHOWWINDOW = 0x40;
-
-    /// <summary>
-    /// Hides the window.
-    /// </summary>
-    public const int SWP_HIDEWINDOW = 0x80;
-
-    /// <summary>
-    /// Discards the entire contents of the client area. If this flag is not specified, the valid contents of the client
-    /// area are saved and copied back into the client area after the window is sized or repositioned.
-    /// </summary>
-    public const int SWP_NOCOPYBITS = 0x100;
-
-    /// <summary>
-    /// Does not change the owner window's position in the Z order.
-    /// </summary>
-    public const int SWP_NOOWNERZORDER = 0x200;
-
-    /// <summary>
-    /// Prevents the window from receiving the WM_WINDOWPOSCHANGING message.
-    /// </summary>
-    public const int SWP_NOSENDCHANGING = 0x400;
-
-    /// <summary>
-    /// 
-    /// </summary>
-    public const int SWP_NOCLIENTSIZE = 0x800;
-
-    /// <summary>
-    /// 
-    /// </summary>
-    public const int SWP_NOCLIENTMOVE = 0x1000;
-
-    /// <summary>
-    /// Prevents generation of the WM_SYNCPAINT message. 
-    /// </summary>
-    public const int SWP_DEFERERASE = 0x2000;
-
-    /// <summary>
-    /// If the calling thread and the thread that owns the window are attached to different input queues, the system
-    /// posts the request to the thread that owns the window. This prevents the calling thread from blocking its
-    /// execution while other threads process the request.
-    /// </summary>
-    public const int SWP_ASYNCWINDOWPOS = 0x4000;
-
-    /// <summary>
-    /// 
-    /// </summary>
-    public const int SWP_STATECHANGED = 0x8000;
     #endregion
 
     #region Window Placement Flags (WPF)
-    public const uint WPF_SETMINPOSITION = 0x1;
     public const uint WPF_RESTORETOMAXIMIZED = 0x2;
-    public const uint WPF_ASYNCWINDOWPLACEMENT = 0x4;
     #endregion
 
     #region WM_ACTIVATE
@@ -483,42 +433,12 @@ public static class NativeMethods
 
     #region Window Messages
     /// <summary>
-    /// Sent when an application requests that a window be created by calling the CreateWindowEx or CreateWindow
-    /// function. (The message is sent before the function returns.) The window procedure of the new window receives
-    /// this message after the window is created, but before the window becomes visible.
-    /// </summary>
-    public const int WM_CREATE = 0x1;
-
-    /// <summary>
-    /// Sent when a window is being destroyed. It is sent to the window procedure of the window being destroyed after
-    /// the window is removed from the screen. This message is sent first to the window being destroyed and then to the
-    /// child windows(if any) as they are destroyed.During the processing of the message, it can be assumed that all
-    /// child windows still exist.
-    /// </summary>
-    public const int WM_DESTROY = 0x2;
-
-    /// <summary>
     /// Sent to both the window being activated and the window being deactivated. If the windows use the same input
     /// queue, the message is sent synchronously, first to the window procedure of the top-level window being
     /// deactivated, then to the window procedure of the top-level window being activated. If the windows use different
     /// input queues, the message is sent asynchronously, so the window is activated immediately.
     /// </summary>
     public const int WM_ACTIVATE = 0x6;
-
-    /// <summary>
-    /// 
-    /// </summary>
-    public const int WM_SETTEXT = 0xC;
-
-    /// <summary>
-    /// Copies the text that corresponds to a window into a buffer provided by the caller. 
-    /// </summary>
-    public const int WM_GETTEXT = 0xD;
-
-    /// <summary>
-    /// Sent as a signal that a window or an application should terminate.
-    /// </summary>
-    public const int WM_CLOSE = 0x10;
 
     /// <summary>
     /// Sent when a window belonging to a different application than the active window is about to be activated. The
@@ -528,21 +448,10 @@ public static class NativeMethods
     public const int WM_ACTIVATEAPP = 0x1C;
 
     /// <summary>
-    /// Sent to a window if the mouse causes the cursor to move within a window and mouse input is not captured. 
-    /// </summary>
-    public const int WM_SETCURSOR = 0x20;
-
-    /// <summary>
     /// Sent when the cursor is in an inactive window and the user presses a mouse button. The parent window receives
     /// this message only if the child window passes it to the DefWindowProc function.
     /// </summary>
     public const int WM_MOUSEACTIVATE = 0x21;
-
-    /// <summary>
-    /// Sent to a window when the size or position of the window is about to change. An application can use this message
-    /// to override the window's default maximized size and position, or its default minimum or maximum tracking size.
-    /// </summary>
-    public const int WM_GETMINMAXINFO = 0x24;
 
     /// <summary>
     /// Sent to a window whose size, position, or place in the Z order is about to change as a result of a call to the
@@ -561,24 +470,6 @@ public static class NativeMethods
     /// pressed when the ALT key is not pressed.
     /// </summary>
     public const int WM_KEYDOWN = 0x100;
-
-    /// <summary>
-    /// Posted to the window with the keyboard focus when a nonsystem key is released. A nonsystem key is a key that is
-    /// pressed when the ALT key is not pressed, or a keyboard key that is pressed when a window has the keyboard focus.
-    /// </summary>
-    public const int WM_KEYUP = 0x101;
-
-    /// <summary>
-    /// Posted to the window with the keyboard focus when a WM_KEYDOWN message is translated by the TranslateMessage
-    /// function. The WM_CHAR message contains the character code of the key that was pressed.
-    /// </summary>
-    public const int WM_CHAR = 0x102;
-
-    /// <summary>
-    /// Sent when the user selects a command item from a menu, when a control sends a notification message to its parent
-    /// window, or when an accelerator keystroke is translated.
-    /// </summary>
-    public const int WM_COMMAND = 0x111;
 
     /// <summary>
     /// A window receives this message when the user chooses a command from the Window menu (formerly known as the
@@ -647,61 +538,17 @@ public static class NativeMethods
     /// posted to the window that has captured the mouse.
     /// </summary>
     public const int WM_XBUTTONDOWN = 0x20B;
-
-    /// <summary>
-    /// Posted when the user releases the first or second X button while the cursor is in the client area of a window.
-    /// If the mouse is not captured, the message is posted to the window beneath the cursor. Otherwise, the message is
-    /// posted to the window that has captured the mouse.
-    /// </summary>
-    public const int WM_XBUTTONUP = 0x20C;
-
-    /// <summary>
-    /// Sent to a window when a significant action occurs on a descendant window. This message is now extended to
-    /// include the WM_POINTERDOWN event. When the child window is being created, the system sends WM_PARENTNOTIFY just
-    /// before the CreateWindow or CreateWindowEx function that creates the window returns. When the child window is
-    /// being destroyed, the system sends the message before any processing to destroy the window takes place.
-    /// </summary>
-    public const int WM_PARENTNOTIFY = 0x210;
-
-    /// <summary>
-    /// Sent one time to a window after it enters the moving or sizing modal loop. The window enters the moving or
-    /// sizing modal loop when the user clicks the window's title bar or sizing border, or when the window passes the
-    /// WM_SYSCOMMAND message to the DefWindowProc function and the wParam parameter of the message specifies the
-    /// SC_MOVE or SC_SIZE value. The operation is complete when DefWindowProc returns.
-    /// </summary>
-    public const int WM_ENTERSIZEMOVE = 0x231;
-
-    /// <summary>
-    /// Sent one time to a window, after it has exited the moving or sizing modal loop. The window enters the moving or
-    /// sizing modal loop when the user clicks the window's title bar or sizing border, or when the window passes the
-    /// WM_SYSCOMMAND message to the DefWindowProc function and the wParam parameter of the message specifies the
-    /// SC_MOVE or SC_SIZE value. The operation is complete when DefWindowProc returns.
-    /// </summary>
-    public const int WM_EXITSIZEMOVE = 0x232;
     #endregion
 
     #region Window Styles
-    public const int WS_MAXIMIZE = 0x1000000;
     public const int WS_VISIBLE = 0x10000000;
     public const int WS_CHILD = 0x40000000;
     public const int WS_BORDER = 0x800000;
     public const int WS_DLGFRAME = 0x400000;
     public const int WS_CAPTION = WS_BORDER | WS_DLGFRAME;
     public const int WS_THICKFRAME = 0x40000;
-    public const int WS_EX_MDICHILD = 0x40;
     public const int WS_EX_WINDOWEDGE = 0x100;
     public const int WS_EX_CLIENTEDGE = 0x200;
-    #endregion
-
-    #region Virtual Key Codes
-    public const int VK_CONTROL = 0x11;
-    public const int VK_C = 0x67;
-    #endregion
-
-    #region TCM
-
-    internal const int TCM_ADJUSTRECT = 0x1328;
-
     #endregion
 
     #endregion

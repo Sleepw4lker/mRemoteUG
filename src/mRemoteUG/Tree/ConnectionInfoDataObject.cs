@@ -6,7 +6,7 @@ namespace mRemoteUG.Tree;
 
 /// <summary>
 /// Drag payload for connection tree nodes. Replaces ObjectListView's OLVDataObject,
-/// which the connection panel tab strip used to recognise by cast.
+/// which the session tab strip used to recognise by cast.
 /// </summary>
 /// <remarks>
 /// The connections themselves are deliberately never handed to <see cref="DataObject.SetData(string, object)"/>.

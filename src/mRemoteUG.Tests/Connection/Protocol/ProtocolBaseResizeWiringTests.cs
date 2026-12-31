@@ -58,7 +58,7 @@ public class ProtocolBaseResizeWiringTests
     [SetUp]
     public void Setup()
     {
-        _window = new ConnectionWindow("test panel");
+        _window = new ConnectionWindow();
         _window.Show();
         _protocol = new ResizeRecordingProtocol();
     }
@@ -71,12 +71,12 @@ public class ProtocolBaseResizeWiringTests
 
     /// <summary>
     /// Builds the hierarchy ConnectionInitiator builds:
-    /// ConnectionWindow -> TabController -> ConnectionTabPage -> InterfaceControl.
+    /// ConnectionWindow -> Pages -> ConnectionTabPage -> InterfaceControl.
     /// </summary>
     private InterfaceControl HostProtocolInATab()
     {
         var connectionInfo = new ConnectionInfo { Name = "server1" };
-        TabPage tabPage = _window.AddConnectionTab(connectionInfo)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(connectionInfo)
             ?? throw new AssertionException("AddConnectionTab returned no tab page.");
 
         return new InterfaceControl(tabPage, _protocol, connectionInfo);
@@ -131,10 +131,10 @@ public class ProtocolBaseResizeWiringTests
     public void MovingTheProtocolToAnotherWindowStopsTheOldWindowsResizesReachingIt()
     {
         _protocol.InterfaceControl = HostProtocolInATab();
-        using var otherWindow = new ConnectionWindow("other panel");
+        using var otherWindow = new ConnectionWindow();
         otherWindow.Show();
         var connectionInfo = new ConnectionInfo { Name = "server1" };
-        TabPage otherTab = otherWindow.AddConnectionTab(connectionInfo)
+        ConnectionTabPage otherTab = otherWindow.AddConnectionTab(connectionInfo)
             ?? throw new AssertionException("AddConnectionTab returned no tab page.");
         _protocol.InterfaceControl = new InterfaceControl(otherTab, _protocol, connectionInfo);
         Assume.That(_protocol.SubscribedWindow, Is.SameAs(otherWindow));

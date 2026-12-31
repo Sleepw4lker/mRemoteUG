@@ -115,7 +115,7 @@ public sealed partial class AppearancePage
 
         Settings.Default.ShowDescriptionTooltipsInTree = chkShowDescriptionTooltipsInTree.Checked;
         Settings.Default.ShowCompleteConsPathInTitle = chkShowFullConnectionsFilePathInTitle.Checked;
-        FrmMain.Default.ShowFullPathInTitle = chkShowFullConnectionsFilePathInTitle.Checked;
+        FrmMain.Default.UpdateWindowTitle();
 
         Settings.Default.ShowSystemTrayIcon = chkShowSystemTrayIcon.Checked;
         if (Settings.Default.ShowSystemTrayIcon)
@@ -135,8 +135,6 @@ public sealed partial class AppearancePage
         }
 
         Settings.Default.MinimizeToTray = chkMinimizeToSystemTray.Checked;
-
-        Settings.Default.Save();
     }
 
     /// <summary>

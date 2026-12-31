@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
 using mRemoteUG.Tools;
@@ -7,6 +8,14 @@ namespace mRemoteUG.Connection;
 
 public class ConnectionInfoInheritance
 {
+    private static readonly PropertyInfo[] s_inheritanceProperties = FindInheritanceProperties();
+
+    private static readonly PropertyInfo[] s_booleanInheritanceProperties =
+        s_inheritanceProperties.Where(property => property.PropertyType.Name == typeof(bool).Name).ToArray();
+
+    private static readonly IReadOnlyList<PropertyInfo> s_readOnlyInheritanceProperties =
+        Array.AsReadOnly(s_inheritanceProperties);
+
     private ConnectionInfoInheritance? _tempInheritanceStorage;
 
     #region Public Properties
@@ -33,12 +42,6 @@ public class ConnectionInfoInheritance
     LocalizedAttributes.LocalizedDescriptionInheritAttribute("strPropertyDescriptionIcon"),
     TypeConverter(typeof(MiscTools.YesNoTypeConverter))]
     public bool Icon { get; set; }
-
-    [LocalizedAttributes.LocalizedCategory("strCategoryDisplay", 2),
-    LocalizedAttributes.LocalizedDisplayNameInheritAttribute("strPropertyNamePanel"),
-    LocalizedAttributes.LocalizedDescriptionInheritAttribute("strPropertyDescriptionPanel"),
-    TypeConverter(typeof(MiscTools.YesNoTypeConverter))]
-    public bool Panel { get; set; }
     #endregion
     #region Connection
     [LocalizedAttributes.LocalizedCategory("strCategoryConnection", 3),
@@ -256,12 +259,6 @@ public class ConnectionInfoInheritance
     #endregion
     #region Misc
     [LocalizedAttributes.LocalizedCategory("strCategoryMiscellaneous", 8),
-    LocalizedAttributes.LocalizedDisplayNameInheritAttribute("strPropertyNameMACAddress"),
-    LocalizedAttributes.LocalizedDescriptionInheritAttribute("strPropertyDescriptionMACAddress"),
-    TypeConverter(typeof(MiscTools.YesNoTypeConverter))]
-    public bool MacAddress { get; set; }
-
-    [LocalizedAttributes.LocalizedCategory("strCategoryMiscellaneous", 8),
     LocalizedAttributes.LocalizedDisplayNameInheritAttribute("strPropertyNameUser1"),
     LocalizedAttributes.LocalizedDescriptionInheritAttribute("strPropertyDescriptionUser1"),
     TypeConverter(typeof(MiscTools.YesNoTypeConverter))]
@@ -327,41 +324,47 @@ public class ConnectionInfoInheritance
 
     private bool EverythingIsInherited()
     {
-        IEnumerable<PropertyInfo> inheritanceProperties = GetProperties();
-        bool everythingInherited = inheritanceProperties.All((p) => p.GetValue(this, null) is true);
+        bool everythingInherited = s_inheritanceProperties.All((p) => p.GetValue(this, null) is true);
         return everythingInherited;
     }
 
+    /// <summary>
+    /// The inheritance flags: every public property except <see cref="EverythingInherited"/>,
+    /// which is computed from them, and <see cref="Parent"/>.
+    /// </summary>
+    /// <remarks>
+    /// Read from <see cref="s_inheritanceProperties"/>, which is built once. Every
+    /// <see cref="ConnectionInfo"/> construction and every <see cref="EverythingInherited"/> read
+    /// used to reflect over the type and filter the result again (#383). The list is wrapped
+    /// read-only so that a caller cannot reorder or replace the shared copy.
+    /// </remarks>
+    [SuppressMessage("Performance", "CA1822",
+        Justification = "Public instance API with callers across the code and tests; "
+            + "the list is per type, the call is not.")]
     public IEnumerable<PropertyInfo> GetProperties()
     {
-        PropertyInfo[] properties = typeof(ConnectionInfoInheritance).GetProperties();
-        IEnumerable<PropertyInfo> filteredProperties = properties.Where(FilterProperty);
-        return filteredProperties;
+        return s_readOnlyInheritanceProperties;
     }
 
-    private bool FilterProperty(PropertyInfo propertyInfo)
+    private static PropertyInfo[] FindInheritanceProperties()
     {
-        string[] exclusions = new[] { "EverythingInherited", "Parent" };
-        bool valueShouldNotBeFiltered = !exclusions.Contains(propertyInfo.Name);
-        return valueShouldNotBeFiltered;
+        string[] exclusions = new[] { nameof(EverythingInherited), nameof(Parent) };
+        return typeof(ConnectionInfoInheritance).GetProperties()
+            .Where(propertyInfo => !exclusions.Contains(propertyInfo.Name))
+            .ToArray();
     }
 
     private void SetAllValues(bool value)
     {
-        IEnumerable<PropertyInfo> properties = GetProperties();
-        foreach (PropertyInfo property in properties)
+        foreach (PropertyInfo property in s_booleanInheritanceProperties)
         {
-            if (property.PropertyType.Name == typeof(bool).Name)
-            {
-                property.SetValue(this, value, null);
-            }
+            property.SetValue(this, value, null);
         }
     }
 
     private void SetAllValues(ConnectionInfoInheritance otherInheritanceObject)
     {
-        IEnumerable<PropertyInfo> properties = GetProperties();
-        foreach (PropertyInfo property in properties)
+        foreach (PropertyInfo property in s_inheritanceProperties)
         {
             object? newPropertyValue = property.GetValue(otherInheritanceObject, null);
             property.SetValue(this, newPropertyValue, null);

@@ -54,7 +54,7 @@ public class PuttyBaseTellsPuttyItsDpiTests
             Opacity = 0,
             ShowInTaskbar = false,
         };
-        _window = new ConnectionWindow("putty is told its dpi")
+        _window = new ConnectionWindow()
         {
             TopLevel = false,
             FormBorderStyle = FormBorderStyle.None,
@@ -65,7 +65,7 @@ public class PuttyBaseTellsPuttyItsDpiTests
         _window.Show();
 
         var connectionInfo = new ConnectionInfo { Name = "server3", Hostname = "127.0.0.4" };
-        TabPage tabPage = _window.AddConnectionTab(connectionInfo)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(connectionInfo)
                           ?? throw new AssertionException("AddConnectionTab returned no tab page.");
         _protocol = new ProtocolSSH2();
         _interfaceControl = new InterfaceControl(tabPage, _protocol, connectionInfo);

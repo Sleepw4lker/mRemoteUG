@@ -35,9 +35,19 @@ public class XmlConnectionsSaverTests
         byte[] original = "<the last good connections file/>"u8.ToArray();
         File.WriteAllBytes(_connectionsFile, original);
         var saver = new XmlConnectionsSaver(_connectionsFile, new SaveFilter());
-
-        // The encryption refuses a whitespace-only password, so the document cannot be built.
-        Assert.That(() => saver.Save(ModelWithRootPassword("   ")), Throws.ArgumentException);
+        string format = Settings.Default.ConnectionFileFormat;
+        try
+        {
+            // The 2.9 encryption refuses a whitespace-only password, so the document cannot be
+            // built: a save that fails before anything is written. (3.0 takes such a password; the
+            // password dialog refuses it in either format.)
+            Settings.Default.ConnectionFileFormat = "2.9";
+            Assert.That(() => saver.Save(ModelWithRootPassword("   ")), Throws.ArgumentException);
+        }
+        finally
+        {
+            Settings.Default.ConnectionFileFormat = format;
+        }
 
         Assert.That(File.ReadAllBytes(_connectionsFile), Is.EqualTo(original));
     }

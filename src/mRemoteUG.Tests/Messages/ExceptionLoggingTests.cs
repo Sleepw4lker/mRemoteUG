@@ -1,6 +1,7 @@
 using mRemoteUG.App;
 using mRemoteUG.Messages;
 using mRemoteUG.Messages.MessageWriters;
+using mRemoteUG.Tests.TestHelpers;
 
 using NUnit.Framework;
 
@@ -25,13 +26,11 @@ public class ExceptionLoggingTests
     // see ADR-0022 on when that is the right answer.
     private string _tempDirectory = null!;
     private string _logFile = null!;
-    private string _originalLogPath = null!;
     private bool _error;
 
     [SetUp]
     public void Setup()
     {
-        _originalLogPath = Logger.Instance.LogPath;
         _error = Settings.Default.TextLogMessageWriterWriteErrorMsgs;
         Settings.Default.TextLogMessageWriterWriteErrorMsgs = true;
 
@@ -45,7 +44,7 @@ public class ExceptionLoggingTests
     public void TearDown()
     {
         Settings.Default.TextLogMessageWriterWriteErrorMsgs = _error;
-        Logger.Instance.SetLogPath(_originalLogPath);
+        TestLog.Restore();
         try { Directory.Delete(_tempDirectory, true); } catch (IOException) { }
     }
 
@@ -96,7 +95,7 @@ public class ExceptionLoggingTests
     }
 
     /// <summary>
-    /// The text the notification list and the pop-up show stays a sentence.
+    /// The text a message box shows stays a sentence.
     /// </summary>
     /// <remarks>
     /// NotificationMessageListViewItem flattens newlines into one row, so a stack trace in
@@ -143,7 +142,7 @@ public class ExceptionLoggingTests
         string marker = "backlog " + Guid.NewGuid().ToString("N");
         var happened = new DateTime(2021, 7, 8, 9, 10, 11, 120, DateTimeKind.Local);
 
-        collector.AddMessage(new Message(MessageClass.ErrorMsg, marker, onlyLog: true) { Date = happened });
+        collector.AddMessage(new Message(MessageClass.ErrorMsg, marker) { Date = happened });
 
         // Attach the writer afterwards, the way MessageCollectorSetup does at frmMain_Load.
         collector.SubscribeAndReplay((sender, args) =>

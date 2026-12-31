@@ -47,7 +47,7 @@ public class StartupDataLogger
         };
 
         string data = string.Join(", ", Array.FindAll(parts, s => !string.IsNullOrEmpty(s)));
-        _messageCollector.AddMessage(MessageClass.InformationMsg, data, true);
+        _messageCollector.AddMessage(MessageClass.InformationMsg, data);
     }
 
 
@@ -58,25 +58,25 @@ public class StartupDataLogger
         // reached from here is identified from its log alone (ADR-0030).
         string data = $"{Application.ProductName} {GeneralAppInfo.ApplicationVersionFull}";
         data += " starting.";
-        _messageCollector.AddMessage(MessageClass.InformationMsg, data, true);
+        _messageCollector.AddMessage(MessageClass.InformationMsg, data);
     }
 
     private void LogCmdLineArgs()
     {
         string data = $"Command Line: {string.Join(" ", Environment.GetCommandLineArgs())}";
-        _messageCollector.AddMessage(MessageClass.InformationMsg, data, true);
+        _messageCollector.AddMessage(MessageClass.InformationMsg, data);
     }
 
     private void LogClrData()
     {
         string data = $"Microsoft .NET CLR {Environment.Version}";
-        _messageCollector.AddMessage(MessageClass.InformationMsg, data, true);
+        _messageCollector.AddMessage(MessageClass.InformationMsg, data);
     }
 
     private void LogCultureData()
     {
         string data = $"System Culture: {Thread.CurrentThread.CurrentUICulture.Name}/" +
                       $"{Thread.CurrentThread.CurrentUICulture.NativeName}";
-        _messageCollector.AddMessage(MessageClass.InformationMsg, data, true);
+        _messageCollector.AddMessage(MessageClass.InformationMsg, data);
     }
 }

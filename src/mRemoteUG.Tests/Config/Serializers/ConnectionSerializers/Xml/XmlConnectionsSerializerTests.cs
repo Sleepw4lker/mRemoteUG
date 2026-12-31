@@ -5,7 +5,7 @@ using mRemoteUG.Config.Serializers.Xml;
 using mRemoteUG.Connection;
 using mRemoteUG.Container;
 using mRemoteUG.Security;
-using mRemoteUG.Security.SymmetricEncryption;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.Tree;
 using mRemoteUG.Tree.Root;
 
@@ -17,17 +17,15 @@ public class XmlConnectionsSerializerTests
 {
     private readonly XmlConnectionsSerializer _serializer;
     private readonly ConnectionTreeModel _connectionTreeModel;
-    private readonly ICryptographyProvider _cryptographyProvider;
+    private readonly IConnectionsFileCryptography _fileCryptography;
 
     public XmlConnectionsSerializerTests()
     {
         _connectionTreeModel = SetupConnectionTreeModel();
-        _cryptographyProvider = new AeadCryptographyProvider();
-        var connectionNodeSerializer = new XmlConnectionNodeSerializer(
-            _cryptographyProvider,
-            _connectionTreeModel.RootNodes.OfType<RootNodeInfo>().First().PasswordString.ConvertToSecureString(),
-            new SaveFilter());
-        _serializer = new XmlConnectionsSerializer(_cryptographyProvider, connectionNodeSerializer);
+        _fileCryptography = TestFileCryptography.ConfVersion29(
+            _connectionTreeModel.RootNodes.OfType<RootNodeInfo>().First().PasswordString);
+        var connectionNodeSerializer = new XmlConnectionNodeSerializer(_fileCryptography, new SaveFilter());
+        _serializer = new XmlConnectionsSerializer(_fileCryptography, connectionNodeSerializer);
     }
 
     [Test]
@@ -77,11 +75,8 @@ public class XmlConnectionsSerializerTests
     [TestCase("InheritAutomaticResize", "false")]
     public void SerializerRespectsSaveFilterSettings(string attributeName, string expectedValue)
     {
-        var connectionNodeSerializer = new XmlConnectionNodeSerializer(
-            _cryptographyProvider,
-            _connectionTreeModel.RootNodes.OfType<RootNodeInfo>().First().PasswordString.ConvertToSecureString(),
-            new SaveFilter(true));
-        var serializer = new XmlConnectionsSerializer(_cryptographyProvider, connectionNodeSerializer);
+        var connectionNodeSerializer = new XmlConnectionNodeSerializer(_fileCryptography, new SaveFilter(true));
+        var serializer = new XmlConnectionsSerializer(_fileCryptography, connectionNodeSerializer);
         var connectionInfo = new ConnectionInfo
         {
             Name = "myConnection",

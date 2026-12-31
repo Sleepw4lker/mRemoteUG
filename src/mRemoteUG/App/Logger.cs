@@ -62,7 +62,7 @@ public class Logger
     public static string DefaultLogPath => BuildLogFilePath();
 
     /// <summary>
-    /// Where the log belongs according to Options -> Notifications -> Logging.
+    /// Where the log belongs according to Options -> Logging.
     /// </summary>
     /// <remarks>
     /// The one place this decision is made. Startup and the options page both go through it,
@@ -103,7 +103,7 @@ public class Logger
     /// <para>
     /// This runs on first use rather than at construction because the sink opens the file.
     /// Building it eagerly would create -- and hold open -- a log for a user who has turned
-    /// every message type off under Options -> Notifications -> Logging, and would create one
+    /// every message type off under Options -> Logging, and would create one
     /// at the default path before <see cref="LogPath"/> had been consulted. Deferring it means
     /// the filter in front of TextLogMessageWriter decides whether a log file exists at all.
     /// </para>

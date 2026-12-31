@@ -42,6 +42,26 @@ public class ConnectionTreeDragAndDropHandlerTests
         Assert.That(_connection1.Parent, Is.SameAs(formerParent));
     }
 
+    // connection4 sits in the middle of container3, so a drop that appended the source
+    // instead of placing it beside the target would show in the order.
+    [TestCase(DropTargetLocation.AboveItem, 1)]
+    [TestCase(DropTargetLocation.BelowItem, 2)]
+    public void DroppingBesideANodeInAnotherFolderMovesTheSourceIntoThatFolderBesideIt(
+        DropTargetLocation location, int expectedIndex)
+    {
+        var expected = new List<ConnectionInfo> { _connection3, _connection4, _connection5 };
+        expected.Insert(expectedIndex, _connection1);
+
+        ConnectionTreeDragAndDropHandler.DropModel(_connection1, _connection4, location);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_container3.Children, Is.EqualTo(expected));
+            Assert.That(_connection1.Parent, Is.SameAs(_container3));
+            Assert.That(_container1.Children, Is.Empty);
+        });
+    }
+
     [Test]
     public void CanDragConnectionOntoContainer()
     {
@@ -115,6 +135,34 @@ public class ConnectionTreeDragAndDropHandlerTests
         DragDropEffects dragDropEffects =
             _dragAndDropHandler.CanModelDrop(source, target, DropTargetLocation.BelowItem);
         Assert.That(dragDropEffects, Is.EqualTo(DragDropEffects.None));
+    }
+
+    /// <summary>
+    /// The ancestry check walks up from the target (#385), so it has to see past the parent.
+    /// </summary>
+    [TestCase(DropTargetLocation.Item)]
+    [TestCase(DropTargetLocation.AboveItem)]
+    [TestCase(DropTargetLocation.BelowItem)]
+    public void CantDragContainerOntoOrBesideAGrandchild(DropTargetLocation location)
+    {
+        var grandchild = new ContainerInfo();
+        _container3.AddChild(grandchild);
+
+        DragDropEffects dragDropEffects = _dragAndDropHandler.CanModelDrop(_container2, grandchild, location);
+
+        Assert.That(dragDropEffects, Is.EqualTo(DragDropEffects.None));
+    }
+
+    [TestCase(DropTargetLocation.Item)]
+    [TestCase(DropTargetLocation.AboveItem)]
+    public void CanDragContainerOntoOrBesideANodeInAnotherFolder(DropTargetLocation location)
+    {
+        var folderInContainer1 = new ContainerInfo();
+        _container1.AddChild(folderInContainer1);
+
+        DragDropEffects dragDropEffects = _dragAndDropHandler.CanModelDrop(_container3, folderInContainer1, location);
+
+        Assert.That(dragDropEffects, Is.EqualTo(DragDropEffects.Move));
     }
 
     [Test]

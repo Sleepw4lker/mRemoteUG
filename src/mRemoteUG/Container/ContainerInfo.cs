@@ -16,7 +16,7 @@ public class ContainerInfo : ConnectionInfo, INotifyCollectionChanged
     public List<ConnectionInfo> Children { get; } = new List<ConnectionInfo>();
 
     [Category(""), Browsable(false), ReadOnly(false), Bindable(false), DefaultValue(""), DesignOnly(false)]
-    public bool IsExpanded
+    public virtual bool IsExpanded
     {
         get => _isExpanded;
         set => SetField(ref _isExpanded, value, nameof(IsExpanded));
@@ -110,14 +110,6 @@ public class ContainerInfo : ConnectionInfo, INotifyCollectionChanged
         RaiseCollectionChangedEvent(
             this,
             new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, removalTarget));
-    }
-
-    public void RemoveChildRange(IEnumerable<ConnectionInfo> removalTargets)
-    {
-        foreach (ConnectionInfo child in removalTargets)
-        {
-            RemoveChild(child);
-        }
     }
 
     public void SetChildPosition(ConnectionInfo child, int newIndex)

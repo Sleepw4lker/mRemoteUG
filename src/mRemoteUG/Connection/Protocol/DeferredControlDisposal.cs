@@ -194,7 +194,15 @@ internal static class DeferredControlDisposal
         // Before the release rather than after it: releasing the control is the thing that can
         // block, and what is still advised on it or still referencing it is what decides how
         // long that takes.
-        try { held.BeforeDispose?.Invoke(); }
+        // Both steps are watched: this runs outside any teardown, so a hang here would otherwise
+        // leave nothing in a default log, and no dump (#497).
+        try
+        {
+            if (held.BeforeDispose is { } beforeDispose)
+            {
+                TeardownWatchdog.During($"[{held.Label}] preparing to dispose the parked control", beforeDispose);
+            }
+        }
         catch (Exception ex)
         {
             Runtime.MessageCollector?.AddExceptionMessage(
@@ -203,7 +211,10 @@ internal static class DeferredControlDisposal
         }
 
         var stopwatch = Stopwatch.StartNew();
-        try { held.Control.Dispose(); }
+        try
+        {
+            TeardownWatchdog.During($"[{held.Label}] disposing the parked control", held.Control.Dispose);
+        }
         catch (Exception ex)
         {
             Runtime.MessageCollector?.AddExceptionMessage(
@@ -372,7 +383,7 @@ internal static class DeferredControlDisposal
     /// </remarks>
     private static void Log(string message, MessageClass messageClass = MessageClass.DebugMsg)
     {
-        Runtime.MessageCollector?.AddMessage(messageClass, message, true);
+        Runtime.MessageCollector?.AddMessage(messageClass, message);
     }
 
     /// <summary>Tests only: drop everything without touching a message loop.</summary>

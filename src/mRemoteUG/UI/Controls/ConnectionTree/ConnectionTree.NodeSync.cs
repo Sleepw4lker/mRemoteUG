@@ -21,7 +21,6 @@ public partial class ConnectionTree
         new Dictionary<ConnectionInfo, TreeNode>();
 
     private bool _suppressExpansionSync;
-    private ConnectionInfo[]? _explicitExpandedObjects;
 
     #region Building
 
@@ -100,11 +99,20 @@ public partial class ConnectionTree
     /// </summary>
     private void RebuildChildren(ContainerInfo parent)
     {
-        if (parent == null || !_nodeMap.TryGetValue(parent, out TreeNode? parentNode))
+        if (parent == null)
         {
             return;
         }
 
+        if (!_nodeMap.TryGetValue(parent, out TreeNode? parentNode))
+        {
+            return;
+        }
+
+        // Clearing the nodes moves the native caret to the parent without raising
+        // AfterSelect, so the property grid would keep the old item (#283).
+        ConnectionInfo? selected = SelectedConnection;
+        var topModel = TopNode?.Tag as ConnectionInfo;
         HashSet<ConnectionInfo>? visible = CurrentVisibleSet();
 
         BeginUpdate();
@@ -128,7 +136,9 @@ public partial class ConnectionTree
                 parentNode.Nodes.Add(BuildSubtree(child, visible));
             }
 
-            ApplyExpansion(visible);
+            // Only the rebuilt subtree: a recursive sort rebuilds every folder in turn, and
+            // walking the whole tree each time made it cost folders x nodes (#385).
+            ApplyExpansion(parentNode, visible);
         }
         finally
         {
@@ -136,8 +146,19 @@ public partial class ConnectionTree
             EndUpdate();
         }
 
-        // the selected node may have been one of the children just cleared
+        if (selected != null && _nodeMap.TryGetValue(selected, out TreeNode? selectedNode))
+        {
+            SelectedNode = selectedNode;
+        }
+
+        // also when the selected model is gone and the caret stayed on the parent
         ApplyMenuRulesToSelection();
+
+        // after the selection, which scrolls on its own
+        if (topModel != null && _nodeMap.TryGetValue(topModel, out TreeNode? top))
+        {
+            TopNode = top;
+        }
     }
 
     /// <summary>
@@ -171,7 +192,10 @@ public partial class ConnectionTree
                 Nodes.Add(BuildSubtree(root, visible));
             }
 
-            ApplyExpansion(visible);
+            foreach (TreeNode rootNode in Nodes)
+            {
+                ApplyExpansion(rootNode, visible);
+            }
         }
         finally
         {
@@ -194,45 +218,39 @@ public partial class ConnectionTree
     }
 
     /// <summary>
-    /// Applies expansion after a rebuild: an explicit request first, otherwise the
-    /// model. While filtering, ancestors of matches are forced open so the results
-    /// are actually reachable.
+    /// Applies the model's expansion to a freshly built node and everything below it.
+    /// While filtering, ancestors of matches are forced open so the results are
+    /// actually reachable.
     /// </summary>
-    private void ApplyExpansion(ICollection<ConnectionInfo>? visible)
+    /// <remarks>
+    /// Parents before children, as the walk over the node map used to go: Collapse also
+    /// collapses the children, which are then put back as their own model says.
+    /// </remarks>
+    private static void ApplyExpansion(TreeNode node, ICollection<ConnectionInfo>? visible)
     {
-        ConnectionInfo[]? explicitlyExpanded = _explicitExpandedObjects;
-        _explicitExpandedObjects = null;
-
-        foreach (KeyValuePair<ConnectionInfo, TreeNode> pair in _nodeMap)
+        if (!(node.Tag is ContainerInfo container))
         {
-            if (!(pair.Key is ContainerInfo container))
-            {
-                continue;
-            }
+            return;
+        }
 
-            bool expand;
-            if (explicitlyExpanded != null)
-            {
-                expand = explicitlyExpanded.Contains(container);
-            }
-            else
-            {
-                expand = container.IsExpanded;
-            }
+        bool expand = container.IsExpanded;
+        if (visible != null && node.Nodes.Count > 0)
+        {
+            expand = true;
+        }
 
-            if (visible != null && pair.Value.Nodes.Count > 0)
-            {
-                expand = true;
-            }
+        if (expand)
+        {
+            node.Expand();
+        }
+        else
+        {
+            node.Collapse();
+        }
 
-            if (expand)
-            {
-                pair.Value.Expand();
-            }
-            else
-            {
-                pair.Value.Collapse();
-            }
+        foreach (TreeNode child in node.Nodes)
+        {
+            ApplyExpansion(child, visible);
         }
     }
 

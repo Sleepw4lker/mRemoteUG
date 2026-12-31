@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 
 using mRemoteUG.Connection;
@@ -57,6 +58,41 @@ public class ConfigWindowGeneralTests
         Assert.That(_configWindow.VisibleObjectProperties, Is.EquivalentTo(expectedVisibleProperties));
     }
 
+    /// <summary>
+    /// The file password is a security setting, not a display one, and its label says what it
+    /// does (#466). The description points to the key slots for the certificates.
+    /// </summary>
+    [Test]
+    public void TheRootsPasswordIsUnderSecurityAndSaysWhatItProtects()
+    {
+        PropertyDescriptor? password = TypeDescriptor.GetProperties(new RootNodeInfo(RootNodeType.Connection))
+            .Find(nameof(RootNodeInfo.Password), false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(password, Is.Not.Null);
+            // The category carries tab characters in front, which order the categories in the grid.
+            Assert.That(password!.Category.TrimStart('\t'), Is.EqualTo(Language.strCategorySecurity));
+            Assert.That(password.DisplayName, Is.EqualTo(Language.strPasswordProtect));
+            Assert.That(Language.strPasswordProtect, Is.EqualTo("Protect the file with a password"));
+            Assert.That(password.Description, Is.EqualTo(Language.strPropertyDescriptionPasswordProtect));
+            Assert.That(Language.strPropertyDescriptionPasswordProtect,
+                        Does.Contain(Language.strKeySlotsButton.TrimEnd('.')));
+        });
+    }
+
+    /// <summary>Security comes after Display, so the root's name stays the first thing in its grid.</summary>
+    [Test]
+    public void TheRootsSecurityCategorySortsAfterDisplay()
+    {
+        PropertyDescriptorCollection properties =
+            TypeDescriptor.GetProperties(new RootNodeInfo(RootNodeType.Connection));
+        string display = properties.Find(nameof(RootNodeInfo.Name), false)!.Category;
+        string security = properties.Find(nameof(RootNodeInfo.Password), false)!.Category;
+
+        Assert.That(string.CompareOrdinal(display, security), Is.LessThan(0));
+    }
+
     private static List<TestCaseData> ConnectionInfoGeneralTestCases()
     {
         var testCases = new List<TestCaseData>();
@@ -112,9 +148,7 @@ public class ConfigWindowGeneralTests
             nameof(ConnectionInfo.Name),
             nameof(ConnectionInfo.Description),
             nameof(ConnectionInfo.Icon),
-            nameof(ConnectionInfo.Panel),
             nameof(ConnectionInfo.Protocol),
-            nameof(ConnectionInfo.MacAddress),
             nameof(ConnectionInfo.UserField),
         };
 

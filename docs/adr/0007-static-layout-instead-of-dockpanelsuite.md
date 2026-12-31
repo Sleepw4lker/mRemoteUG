@@ -1,6 +1,6 @@
 ---
 date: 2026-09-22
-status: accepted
+status: accepted, amended by ADR-0061 and ADR-0067
 ---
 
 # Replace DockPanelSuite with a static split/tab layout
@@ -24,7 +24,8 @@ a second monitor or rearrange the main window freely. What is bought:
   about geometry.
 
 Panels — multiple side-by-side tab containers — were kept, because opening two sets of sessions
-next to each other is ordinary use. Arbitrary docking was not.
+next to each other is ordinary use. Arbitrary docking was not. (They were shown one at a time, not
+side by side, and are gone since [ADR-0061](0061-one-session-area-instead-of-panels.md).)
 
 This is hard to reverse in the sense that matters: the tool windows are now ordinary child
 controls in a known tree, and [ADR-0010](0010-per-monitor-v2.md)'s DPI sweep walks exactly that

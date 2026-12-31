@@ -1,9 +1,13 @@
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 
+using mRemoteUG.App;
 using mRemoteUG.Config.Connections;
 using mRemoteUG.Connection;
 using mRemoteUG.Container;
+using mRemoteUG.Messages;
+using mRemoteUG.Security;
+using mRemoteUG.UI.TaskDialog;
 
 namespace mRemoteUG.UI.Forms;
 
@@ -121,6 +125,7 @@ public partial class ExportForm
     public ExportForm()
     {
         InitializeComponent();
+        ApplyDefaults(SaveFilter.ForExport());
         SelectedFolder = null;
         SelectedConnection = null;
         btnOK.Enabled = false;
@@ -133,6 +138,7 @@ public partial class ExportForm
     {
         cboFileFormat.Items.Clear();
         cboFileFormat.Items.Add(new ExportFormat(SaveFormat.mRXML));
+        cboFileFormat.Items.Add(new ExportFormat(SaveFormat.mRXML29));
         cboFileFormat.Items.Add(new ExportFormat(SaveFormat.mRCSV));
         cboFileFormat.SelectedIndex = 0;
         ApplyLanguage();
@@ -170,6 +176,34 @@ public partial class ExportForm
         }
     }
 
+    /// <summary>
+    /// Whether the export about to run writes passwords unencrypted: only CSV does. The XML
+    /// export encrypts them as the connections file does.
+    /// </summary>
+    internal static bool NeedsPlainTextPasswordWarning(SaveFormat format, bool includePassword)
+    {
+        return includePassword && format == SaveFormat.mRCSV;
+    }
+
+    private bool ConfirmPlainTextPasswords()
+    {
+        DialogResult result = CTaskDialog.MessageBox(
+            this,
+            Language.strExport,
+            Language.strExportCsvPasswordsWarningMainInstruction,
+            Language.strExportCsvPasswordsWarningContent,
+            "",
+            "",
+            "",
+            ETaskDialogButtons.YesNo,
+            ESysIcons.Warning,
+            ESysIcons.Warning);
+        Runtime.MessageCollector.AddMessage(
+            MessageClass.InformationMsg,
+            $"CSV export with plain-text passwords: {(result == DialogResult.Yes ? "confirmed" : "declined")}");
+        return result == DialogResult.Yes;
+    }
+
     private void SelectFileTypeBasedOnSaveFormat(FileDialog saveFileDialog)
     {
         saveFileDialog.FilterIndex = SaveFormat == SaveFormat.mRCSV ? 2 : 1;
@@ -178,6 +212,12 @@ public partial class ExportForm
     [SuppressMessage("Style", "IDE1006", Justification = "The name is wired in ExportForm.Designer.cs.")]
     private void btnOK_Click(object sender, EventArgs e)
     {
+        // Declining leaves the dialog open, so the user can untick Password and export again.
+        if (NeedsPlainTextPasswordWarning(SaveFormat, IncludePassword) && !ConfirmPlainTextPasswords())
+        {
+            return;
+        }
+
         DialogResult = DialogResult.OK;
     }
 
@@ -189,6 +229,14 @@ public partial class ExportForm
 
     #endregion
 
+
+    private void ApplyDefaults(SaveFilter defaults)
+    {
+        chkUsername.Checked = defaults.SaveUsername;
+        chkPassword.Checked = defaults.SavePassword;
+        chkDomain.Checked = defaults.SaveDomain;
+        chkInheritance.Checked = defaults.SaveInheritance;
+    }
 
     private void ApplyLanguage()
     {
@@ -249,6 +297,8 @@ public partial class ExportForm
             {
                 case SaveFormat.mRXML:
                     return Language.strMremoteUgXml;
+                case SaveFormat.mRXML29:
+                    return Language.strMremoteUgXml29;
                 case SaveFormat.mRCSV:
                     return Language.strMremoteUgCsv;
                 default:

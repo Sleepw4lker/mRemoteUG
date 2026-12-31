@@ -31,8 +31,8 @@ public partial class OptionsForm : Form
         {
             new StartupExitPage(),
             new AppearancePage(),
-            new TabsPanelsPage(),
-            new NotificationsPage(),
+            new TabsPage(),
+            new LoggingPage(),
             new ConnectionsPage(),
             new CredentialsPage(),
             new SecurityPage(),
@@ -70,8 +70,8 @@ public partial class OptionsForm : Form
     /// </summary>
     /// <remarks>
     /// The pages are absolutely positioned and all declare the same 610x489 designer canvas,
-    /// which is bigger than any of them fills - the deepest, Notifications, uses about 80% of
-    /// the width and 83% of the height, and the rest use far less. The designer size is
+    /// which is bigger than any of them fills - the deepest, Security, uses under 80% of the
+    /// height, and most use far less. The designer size is
     /// therefore a poor description of what the dialog has to show, so it is measured here
     /// instead. Sized once, to the largest page, rather than per tab: a dialog that resized
     /// itself every time you clicked a tab would be worse than one that is slightly too big.
@@ -90,9 +90,8 @@ public partial class OptionsForm : Form
 
             // The page was drawn nearly flush - the insets run 4 to 7 pixels left and 2 to 3
             // top - so the larger of the two is mirrored onto the right and bottom rather than
-            // each axis onto itself. Notifications starts 7 from the left but has one control
-            // 2 from the top, and mirroring that would leave its deepest group box 2 pixels
-            // off the bottom edge while sitting 7 off the left.
+            // each axis onto itself. The latter would leave the deepest page's last group box
+            // closer to the bottom edge than to the left one.
             int gutter = Math.Max(controls.Min(c => c.Bounds.Left), controls.Min(c => c.Bounds.Top));
 
             content = new Size(
@@ -136,7 +135,8 @@ public partial class OptionsForm : Form
         foreach (TabPage tab in tabOptions.TabPages)
         {
             // OptionsForm_Load tags every tab it adds with its page, and adds no other tabs.
-            if (tab.Tag is not OptionsPage page)
+            var page = tab.Tag as OptionsPage;
+            if (page is null)
             {
                 continue;
             }
@@ -150,6 +150,10 @@ public partial class OptionsForm : Form
         }
     }
 
+    /// <summary>
+    /// Each page puts its values into <see cref="Settings.Default"/> in memory and applies what
+    /// it applies live; the file is written once, here, after the last page.
+    /// </summary>
     [SuppressMessage("Style", "IDE1006", Justification = "The name is wired in OptionsForm.Designer.cs.")]
     private void btnOK_Click(object sender, EventArgs e)
     {

@@ -261,6 +261,14 @@ public partial class ConnectionTree
         {
             _hoverNode.Expand();
         }
+
+        // The expansion repaints the rows and with them wipes the feedback, which is painted
+        // straight onto the control. The next DragOver only redraws when the target or the
+        // location changes, so with the cursor still on this row it would stay gone (#385).
+        if (_dropSink.IsShowing)
+        {
+            _dropSink.Redraw();
+        }
     }
 
     /// <summary>

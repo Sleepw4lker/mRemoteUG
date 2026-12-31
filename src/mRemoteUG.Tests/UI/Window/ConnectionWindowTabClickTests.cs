@@ -1,11 +1,15 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 
 using mRemoteUG.App;
 using mRemoteUG.Config;
 using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol;
 using mRemoteUG.Connection.Protocol.RDP;
+using mRemoteUG.Messages;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.UI.Forms;
+using mRemoteUG.UI.TitleBar;
 using mRemoteUG.UI.Window;
 
 using NUnit.Framework;
@@ -18,16 +22,13 @@ namespace mRemoteUG.Tests.UI.Window;
 /// <remarks>
 /// <para>
 /// The menu's item states and its actions refer to the Tab that was right-clicked - the menu's
-/// target - and not to <c>TabController.SelectedTab</c>. The native tab control selects a Tab
-/// only when the left button goes down, and the right-click does not select one either, so an
+/// target - and not to <c>Pages.SelectedTab</c>. Only the left button selects a Tab, so an
 /// inactive Tab stays inactive while its menu is open and after a background-safe action on it.
 /// </para>
 /// <para>
-/// The clicks are real button messages sent to the strip's window, so comctl32 sees the
-/// button-down and WinForms raises <c>MouseUp</c> from the button-up, as for a user's click.
-/// What they do not model: the cursor (the messages carry their own position, and the cursor
-/// stays wherever it is), mouse capture by another window, and the foreground window, which
-/// the handler reads through <c>MainWindowIsForeground</c> and the tests set both ways. The menu
+/// The clicks are real button messages sent to the strip's window. What they do not model: the
+/// cursor (the messages carry their own position, and the cursor stays wherever it is), mouse
+/// capture by another window, and which window has the foreground. The menu
 /// is cancelled in <c>Opening</c> rather than shown, and its items are clicked with
 /// <c>PerformClick</c>.
 /// </para>
@@ -47,9 +48,9 @@ public class ConnectionWindowTabClickTests
     private const int WM_MBUTTONUP = 0x0208;
     private const int MK_MBUTTON = 0x0010;
     private const int WM_LBUTTONDOWN = 0x0201;
+    private const int MK_LBUTTON = 0x0001;
     private const int WM_MOUSEACTIVATE = 0x0021;
     private const int HTCLIENT = 1;
-    private const int WM_NCLBUTTONDOWN = 0x00A1;
     /// <summary>No WM_MOUSEACTIVATE reaches the main window before the activation.</summary>
     private const int NoMouseActivate = 0;
 
@@ -62,9 +63,20 @@ public class ConnectionWindowTabClickTests
 
         public int CloseCalls { get; private set; }
 
+        public int FocusCalls { get; private set; }
+
+        public bool FailsToClose { get; init; }
+
+        public override void Focus() => FocusCalls++;
+
         public override void Close()
         {
             CloseCalls++;
+            if (FailsToClose)
+            {
+                throw new InvalidOperationException("This session does not close.");
+            }
+
             base.Close();
         }
 
@@ -83,9 +95,11 @@ public class ConnectionWindowTabClickTests
     }
 
     private ConnectionWindow _window = null!;
+    private Form _stripHost = null!;
+    private TitleBarStrip _strip = null!;
     private int _originalConfirmClose;
     private int _menuOpenings;
-    private TabPage? _selectedWhenTheMenuOpened;
+    private ConnectionTabPage? _selectedWhenTheMenuOpened;
     private bool _puttySettingsOfferedWhenTheMenuOpened;
     private const string SeparatorMark = "----";
     /// <summary>
@@ -100,15 +114,23 @@ public class ConnectionWindowTabClickTests
         _originalConfirmClose = Settings.Default.ConfirmCloseConnection;
         Settings.Default.ConfirmCloseConnection = (int)ConfirmCloseMode.Never;
 
-        _window = new ConnectionWindow("tab click panel") { Size = new Size(800, 400) };
+        // ActivateMainWindowByClick sends the main window a real WM_MOUSEACTIVATE.
+        MainWindowThread.RequireTheCallingThread();
+
+        _window = new ConnectionWindow() { Size = new Size(800, 400) };
         _window.Show();
+        _strip = new TitleBarStrip { Dock = DockStyle.Top };
+        _stripHost = new Form { Size = new Size(1600, 200) };
+        _stripHost.Controls.Add(_strip);
+        _stripHost.Show();
+        _strip.ShowTabsOf(_window);
 
         _menuOpenings = 0;
         _selectedWhenTheMenuOpened = null;
         _window.cmenTab.Opening += (sender, e) =>
         {
             _menuOpenings++;
-            _selectedWhenTheMenuOpened = _window.TabController.SelectedTab;
+            _selectedWhenTheMenuOpened = _window.Pages.SelectedTab;
             // Available, not Visible: Visible also needs the menu itself on screen.
             _puttySettingsOfferedWhenTheMenuOpened = MenuItem("cmenTabPuttySettings").Available;
             _itemsShownWhenTheMenuOpened = _window.cmenTab.Items.Cast<ToolStripItem>()
@@ -124,23 +146,21 @@ public class ConnectionWindowTabClickTests
     [TearDown]
     public void TearDown()
     {
+        _stripHost?.Dispose();
         _window?.Dispose();
         Settings.Default.ConfirmCloseConnection = _originalConfirmClose;
     }
 
-    [TestCase(true)]
-    [TestCase(false)]
-    public void RightClickingAnInactiveTabOpensItsMenuAndLeavesItInactive(bool mainWindowIsForeground)
+    [Test]
+    public void RightClickingAnInactiveTabOpensItsMenuAndLeavesItInactive()
     {
-        TabPage activePage = PageOf(HostATab("active"));
-        TabPage inactivePage = PageOf(HostATab("inactive"));
-        SelectByLeftClick(activePage, mainWindowIsForeground);
+        ConnectionTabPage activePage = PageOf(HostATab("active"));
+        ConnectionTabPage inactivePage = PageOf(HostATab("inactive"));
+        SelectByLeftClick(activePage);
 
-        TabPage? selectedAfterButtonDown = RightClick(CentreOf(inactivePage));
+        ConnectionTabPage? selectedAfterButtonDown = RightClick(CentreOf(inactivePage));
 
-        Assume.That(selectedAfterButtonDown, Is.SameAs(activePage),
-                    "The tab control selected on the right button going down, which the lab "
-                    + "measured it does not do; this test would not model a user's click.");
+        Assert.That(selectedAfterButtonDown, Is.SameAs(activePage), "The button going down selected the Tab.");
         Assert.Multiple(() =>
         {
             Assert.That(_menuOpenings, Is.EqualTo(1), "The Tab menu did not open.");
@@ -148,7 +168,7 @@ public class ConnectionWindowTabClickTests
                         "The menu does not target the Tab that was right-clicked.");
             Assert.That(_selectedWhenTheMenuOpened, Is.SameAs(activePage),
                         "The right-clicked Tab was made active before its menu opened.");
-            Assert.That(_window.TabController.SelectedTab, Is.SameAs(activePage),
+            Assert.That(_window.Pages.SelectedTab, Is.SameAs(activePage),
                         "The right-click changed the active Tab.");
         });
     }
@@ -157,8 +177,8 @@ public class ConnectionWindowTabClickTests
     public void RightClickingTheActiveTabTargetsIt()
     {
         HostATab("other");
-        TabPage activePage = PageOf(HostATab("active"));
-        SelectByLeftClick(activePage, true);
+        ConnectionTabPage activePage = PageOf(HostATab("active"));
+        SelectByLeftClick(activePage);
 
         RightClick(CentreOf(activePage));
 
@@ -166,35 +186,34 @@ public class ConnectionWindowTabClickTests
         {
             Assert.That(_menuOpenings, Is.EqualTo(1), "The Tab menu did not open.");
             Assert.That(_window.MenuTargetTab, Is.SameAs(activePage));
-            Assert.That(_window.TabController.SelectedTab, Is.SameAs(activePage));
+            Assert.That(_window.Pages.SelectedTab, Is.SameAs(activePage));
         });
     }
 
-    [TestCase(true)]
-    [TestCase(false)]
-    public void DisconnectOnAnInactiveTabsMenuClosesThatTabAndLeavesTheActiveOne(bool mainWindowIsForeground)
+    [Test]
+    public void DisconnectOnAnInactiveTabsMenuClosesThatTabAndLeavesTheActiveOne()
     {
         RecordingProtocol active = HostATab("active");
         RecordingProtocol inactive = HostATab("inactive");
-        TabPage activePage = PageOf(active);
-        TabPage inactivePage = PageOf(inactive);
-        SelectByLeftClick(activePage, mainWindowIsForeground);
+        ConnectionTabPage activePage = PageOf(active);
+        ConnectionTabPage inactivePage = PageOf(inactive);
+        SelectByLeftClick(activePage);
 
-        var selectionsSeen = new List<TabPage?>();
-        _window.TabController.SelectedIndexChanged +=
-            (sender, e) => selectionsSeen.Add(_window.TabController.SelectedTab);
+        var selectionsSeen = new List<ConnectionTabPage?>();
+        _window.Pages.SelectedTabChanged +=
+            (sender, e) => selectionsSeen.Add(_window.Pages.SelectedTab);
 
         RightClick(CentreOf(inactivePage));
         MenuItem("cmenTabDisconnect").PerformClick();
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.Multiple(() =>
         {
             Assert.That(inactive.CloseCalls, Is.EqualTo(1), "The right-clicked Tab's session was not closed.");
-            Assert.That(_window.TabController.TabPages, Does.Not.Contain(inactivePage),
+            Assert.That(_window.Pages.Tabs, Does.Not.Contain(inactivePage),
                         "The right-clicked Tab is still in the strip.");
             Assert.That(active.CloseCalls, Is.Zero, "The active Tab's session was closed instead.");
-            Assert.That(_window.TabController.SelectedTab, Is.SameAs(activePage),
+            Assert.That(_window.Pages.SelectedTab, Is.SameAs(activePage),
                         "The active Tab is no longer the active one.");
             Assert.That(selectionsSeen, Does.Not.Contain(inactivePage),
                         "The right-clicked Tab was made active on the way to closing it.");
@@ -203,13 +222,132 @@ public class ConnectionWindowTabClickTests
         });
     }
 
+    [TestCase(true, TestName = "Close Other Tabs on the active Tab keeps that one")]
+    [TestCase(false, TestName = "Close Other Tabs on an inactive Tab keeps that one")]
+    public void CloseOtherTabsKeepsOnlyTheRightClickedTab(bool rightClickedTabIsActive)
+    {
+        RecordingProtocol first = HostATab("first");
+        RecordingProtocol kept = HostATab("kept");
+        RecordingProtocol third = HostATab("third");
+        RecordingProtocol last = HostATab("last");
+        ConnectionTabPage keptPage = PageOf(kept);
+        SelectByLeftClick(rightClickedTabIsActive ? keptPage : PageOf(first));
+        var selectionsSeen = new List<ConnectionTabPage?>();
+        _window.Pages.SelectedTabChanged +=
+            (sender, e) => selectionsSeen.Add(_window.Pages.SelectedTab);
+
+        RightClick(CentreOf(keptPage));
+        MenuItem("cmenTabCloseOtherTabs").PerformClick();
+        MessagePump.UntilIdle();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_window.Pages.Tabs, Is.EqualTo(new[] { keptPage }));
+            Assert.That(new[] { first.CloseCalls, third.CloseCalls, last.CloseCalls }, Is.All.EqualTo(1));
+            Assert.That(kept.CloseCalls, Is.Zero, "The right-clicked Tab's session was closed.");
+            Assert.That(_window.Pages.SelectedTab, Is.SameAs(keptPage));
+            Assert.That(selectionsSeen, Is.All.SameAs(keptPage),
+                        "A Tab was brought to the front on the way to being closed.");
+        });
+    }
+
+    [Test]
+    public void CloseOtherTabsIsGreyedOutOnTheOnlyTab()
+    {
+        ConnectionTabPage first = PageOf(HostATab("first"));
+        RightClick(CentreOf(first));
+        Assert.That(MenuItem("cmenTabCloseOtherTabs").Enabled, Is.False, "There is no other Tab to close.");
+
+        HostATab("second");
+        RightClick(CentreOf(first));
+        Assert.That(MenuItem("cmenTabCloseOtherTabs").Enabled, Is.True, "There is another Tab to close.");
+    }
+
+    [TestCase(ConfirmCloseMode.All, 1, true)]
+    [TestCase(ConfirmCloseMode.Multiple, 1, false)]
+    [TestCase(ConfirmCloseMode.Multiple, 2, true)]
+    [TestCase(ConfirmCloseMode.Exit, 2, false)]
+    public void CloseOtherTabsAsksOnceAsTheSettingSays(ConfirmCloseMode mode, int others, bool asks)
+    {
+        Settings.Default.ConfirmCloseConnection = (int)mode;
+        ConnectionTabPage kept = PageOf(HostATab("kept"));
+        for (int i = 0; i < others; i++)
+        {
+            HostATab($"other{i}");
+        }
+
+        int questions = 0;
+        _window.AskToClose = _ =>
+        {
+            questions++;
+            return false;
+        };
+
+        RightClick(CentreOf(kept));
+        MenuItem("cmenTabCloseOtherTabs").PerformClick();
+        MessagePump.UntilIdle();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(questions, Is.EqualTo(asks ? 1 : 0));
+            Assert.That(_window.Pages.Tabs, Has.Count.EqualTo(asks ? others + 1 : 1),
+                        "Answering No closed Tabs, or not being asked left some open.");
+        });
+    }
+
+    /// <summary>A Session can drop, and another open, while the question is on screen.</summary>
+    [TestCase(true, TestName = "Close Other Tabs closes nothing if the Tab to keep drops during the question")]
+    [TestCase(false, TestName = "Close Other Tabs leaves a Tab alone that opened during the question")]
+    public void CloseOtherTabsCopesWithTabsThatChangeDuringTheQuestion(bool keptTabDrops)
+    {
+        Settings.Default.ConfirmCloseConnection = (int)ConfirmCloseMode.All;
+        RecordingProtocol kept = HostATab("kept");
+        ConnectionTabPage keptPage = PageOf(kept);
+        ConnectionTabPage otherPage = PageOf(HostATab("other"));
+        ConnectionTabPage? newPage = null;
+        _window.AskToClose = _ =>
+        {
+            if (keptTabDrops)
+            {
+                kept.Close();
+            }
+            else
+            {
+                newPage = PageOf(HostATab("new"));
+            }
+
+            return true;
+        };
+
+        RightClick(CentreOf(keptPage));
+        MenuItem("cmenTabCloseOtherTabs").PerformClick();
+        MessagePump.UntilIdle();
+
+        Assert.That(_window.Pages.Tabs, Is.EquivalentTo(keptTabDrops ? [otherPage] : new[] { keptPage, newPage }));
+    }
+
+    [Test]
+    public void ASessionThatFailsToCloseDoesNotKeepTheOtherTabsOpen()
+    {
+        ConnectionTabPage kept = PageOf(HostATab("kept"));
+        ConnectionTabPage failing = PageOf(Host(new RecordingProtocol("failing") { FailsToClose = true }, "failing"));
+        HostATab("last");
+
+        RightClick(CentreOf(kept));
+        MenuItem("cmenTabCloseOtherTabs").PerformClick();
+        MessagePump.UntilIdle();
+
+        Assert.That(_window.Pages.Tabs, Is.EqualTo(new[] { kept, failing }));
+    }
+
     [TestCase(true, TestName = "The menu of an inactive PuTTY Tab offers PuTTY settings")]
     [TestCase(false, TestName = "The menu of an inactive non-PuTTY Tab does not offer PuTTY settings")]
     public void TheMenuStatesDescribeTheRightClickedTab(bool rightClickedTabIsPutty)
     {
-        TabPage activePage = PageOf(rightClickedTabIsPutty ? HostATab("active") : HostAPuttyTab("active"));
-        TabPage inactivePage = PageOf(rightClickedTabIsPutty ? HostAPuttyTab("inactive") : HostATab("inactive"));
-        SelectByLeftClick(activePage, true);
+        ConnectionTabPage activePage = PageOf(rightClickedTabIsPutty ? HostATab("active") : HostAPuttyTab("active"));
+        ConnectionTabPage inactivePage =
+            PageOf(rightClickedTabIsPutty ? HostAPuttyTab("inactive") : HostATab("inactive"));
+        SelectByLeftClick(activePage);
 
         RightClick(CentreOf(inactivePage));
 
@@ -239,9 +377,9 @@ public class ConnectionWindowTabClickTests
             "putty" => HostAPuttyTab($"tab{i}"),
             _ => HostATab($"tab{i}"),
         })).ToList();
-        SelectByLeftClick(pages[0], true);
+        SelectByLeftClick(pages[0]);
 
-        foreach (TabPage page in pages)
+        foreach (ConnectionTabPage page in pages)
         {
             RightClick(CentreOf(page));
         }
@@ -264,135 +402,140 @@ public class ConnectionWindowTabClickTests
         });
     }
 
-    [TestCase(true)]
-    [TestCase(false)]
-    public void RightClickingEmptyStripSpaceOpensNoMenu(bool mainWindowIsForeground)
+    [Test]
+    public void RightClickingEmptyStripSpaceOpensNoMenu()
     {
         HostATab("first");
-        TabPage secondPage = PageOf(HostATab("second"));
-        SelectByLeftClick(secondPage, mainWindowIsForeground);
+        ConnectionTabPage secondPage = PageOf(HostATab("second"));
+        SelectByLeftClick(secondPage);
 
-        Rectangle lastTab = _window.TabController.GetTabRect(_window.TabController.TabCount - 1);
-        var empty = new Point(lastTab.Right + 40, lastTab.Top + lastTab.Height / 2);
-        Assume.That(_window.TabController.ClientRectangle.Contains(empty), Is.True,
-                    "The strip is too narrow for a point beside its last Tab.");
-
-        RightClick(empty);
+        RightClick(BesideTheLastTab());
 
         Assert.Multiple(() =>
         {
             Assert.That(_menuOpenings, Is.Zero, "A right-click beside the Tabs opened the Tab menu.");
-            Assert.That(_window.TabController.SelectedTab, Is.SameAs(secondPage),
+            Assert.That(_window.Pages.SelectedTab, Is.SameAs(secondPage),
                         "A right-click beside the Tabs changed the selection.");
         });
     }
 
-    [TestCase(true)]
-    [TestCase(false)]
-    public void MiddleClickingAnInactiveTabClosesThatTabAndLeavesTheActiveOne(bool mainWindowIsForeground)
+    [Test]
+    public void MiddleClickingAnInactiveTabClosesThatTabAndLeavesTheActiveOne()
     {
         RecordingProtocol active = HostATab("active");
         RecordingProtocol inactive = HostATab("inactive");
-        TabPage activePage = PageOf(active);
-        TabPage inactivePage = PageOf(inactive);
-        SelectByLeftClick(activePage, mainWindowIsForeground);
+        ConnectionTabPage activePage = PageOf(active);
+        ConnectionTabPage inactivePage = PageOf(inactive);
+        SelectByLeftClick(activePage);
 
-        var selectionsSeen = new List<TabPage?>();
-        _window.TabController.SelectedIndexChanged +=
-            (sender, e) => selectionsSeen.Add(_window.TabController.SelectedTab);
+        var selectionsSeen = new List<ConnectionTabPage?>();
+        _window.Pages.SelectedTabChanged +=
+            (sender, e) => selectionsSeen.Add(_window.Pages.SelectedTab);
 
-        TabPage? selectedAfterButtonDown = MiddleClick(CentreOf(inactivePage));
-        Pump();
+        ConnectionTabPage? selectedAfterButtonDown = MiddleClick(CentreOf(inactivePage));
+        MessagePump.UntilIdle();
 
-        Assume.That(selectedAfterButtonDown, Is.SameAs(activePage),
-                    "The tab control selected on the middle button going down; this test would "
-                    + "not model the lab's click with an RDP session focused.");
+        Assert.That(selectedAfterButtonDown, Is.SameAs(activePage), "The button going down selected the Tab.");
         Assert.Multiple(() =>
         {
             Assert.That(inactive.CloseCalls, Is.EqualTo(1), "The middle-clicked Tab's session was not closed.");
-            Assert.That(_window.TabController.TabPages, Does.Not.Contain(inactivePage),
+            Assert.That(_window.Pages.Tabs, Does.Not.Contain(inactivePage),
                         "The middle-clicked Tab is still in the strip.");
             Assert.That(active.CloseCalls, Is.Zero, "The active Tab's session was closed instead.");
-            Assert.That(_window.TabController.SelectedTab, Is.SameAs(activePage),
+            Assert.That(_window.Pages.SelectedTab, Is.SameAs(activePage),
                         "The active Tab is no longer the active one.");
             Assert.That(selectionsSeen, Does.Not.Contain(inactivePage),
                         "The middle-clicked Tab was switched to before it was closed.");
         });
     }
 
-    [TestCase(true)]
-    [TestCase(false)]
-    public void MiddleClickingEmptyStripSpaceClosesNothing(bool mainWindowIsForeground)
+    [Test]
+    public void MiddleClickingEmptyStripSpaceClosesNothing()
     {
         RecordingProtocol first = HostATab("first");
         RecordingProtocol second = HostATab("second");
-        TabPage secondPage = PageOf(second);
-        SelectByLeftClick(secondPage, mainWindowIsForeground);
+        ConnectionTabPage secondPage = PageOf(second);
+        SelectByLeftClick(secondPage);
 
         MiddleClick(BesideTheLastTab());
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.Multiple(() =>
         {
             Assert.That(first.CloseCalls + second.CloseCalls, Is.Zero, "A middle-click beside the Tabs closed a Tab.");
-            Assert.That(_window.TabController.TabCount, Is.EqualTo(2));
-            Assert.That(_window.TabController.SelectedTab, Is.SameAs(secondPage));
+            Assert.That(_window.Pages.Tabs.Count, Is.EqualTo(2));
+            Assert.That(_window.Pages.SelectedTab, Is.SameAs(secondPage));
         });
     }
 
     /// <summary>
-    /// A right- or middle-click that activates the main window - because a hosted PuTTY window
-    /// (a top-level window of its own, ADR-0023) or another application had the foreground - does
-    /// not select the Tab under the mouse.
+    /// A click on a Tab that activates the main window - because a hosted PuTTY window (a
+    /// top-level window of its own, ADR-0023) or another application had the foreground - is left
+    /// to the strip, which acts on it once.
     /// </summary>
     /// <remarks>
-    /// <c>FrmMain</c> answers a click activation by sending the clicked control a simulated
-    /// <c>WM_LBUTTONDOWN</c>, and on the tab strip a left button-down selects the Tab under it.
-    /// Which button made the click is read from the <c>WM_MOUSEACTIVATE</c> that comes before the
-    /// activation, so the test sends that message to the main window for real. The activation
-    /// itself is driven by calling its handler with a position, since <c>WM_ACTIVATE</c> reads the
-    /// real cursor, which a test cannot move.
-    /// </remarks>
-    [TestCase(WM_RBUTTONDOWN)]
-    [TestCase(WM_MBUTTONDOWN)]
-    public void ANonLeftClickThatActivatesTheMainWindowDoesNotSelectTheTabUnderIt(int buttonDown)
-    {
-        TabPage activePage = PageOf(HostATab("active"));
-        TabPage inactivePage = PageOf(HostATab("inactive"));
-        SelectByLeftClick(activePage, false);
-
-        ActivateMainWindowByClick(buttonDown, _window.TabController,
-                                  _window.TabController.PointToScreen(CentreOf(inactivePage)));
-
-        Assert.That(_window.TabController.SelectedTab, Is.SameAs(activePage),
-                    $"A click (0x{buttonDown:X}) that activated the main window selected the Tab under it.");
-    }
-
-    /// <remarks>
-    /// <c>NoMouseActivate</c> is a click whose <c>WM_MOUSEACTIVATE</c> never reached the main
-    /// window, the button unknown and, by the time the activation is handled, released. Before
-    /// #259 every click activation got the simulated button-down; only a click known to be right,
-    /// middle or X is treated differently now, so an unknown one still gets it.
+    /// For other controls <c>FrmMain</c> answers a click activation with a simulated left
+    /// button-down. On the strip that would select a Tab for a right-click, and count a left
+    /// click twice. The activation is driven by calling its handler with a position, since
+    /// <c>WM_ACTIVATE</c> reads the real cursor, which a test cannot move. Whether Windows then
+    /// delivers the click itself is for the lab.
     /// </remarks>
     [TestCase(WM_LBUTTONDOWN)]
     [TestCase(NoMouseActivate)]
-    [TestCase(WM_NCLBUTTONDOWN)]
-    public void ALeftClickThatActivatesTheMainWindowStillSelectsTheTabUnderIt(int buttonDown)
+    [TestCase(WM_RBUTTONDOWN)]
+    [TestCase(WM_MBUTTONDOWN)]
+    public void AClickThatActivatesTheMainWindowIsLeftToTheStrip(int buttonDown)
     {
-        TabPage activePage = PageOf(HostATab("active"));
-        TabPage inactivePage = PageOf(HostATab("inactive"));
-        SelectByLeftClick(activePage, false);
+        ConnectionTabPage activePage = PageOf(HostATab("active"));
+        ConnectionTabPage inactivePage = PageOf(HostATab("inactive"));
+        SelectByLeftClick(activePage);
+        var buttonsSeen = new List<MouseButtons>();
+        _strip.MouseDown += (_, e) => buttonsSeen.Add(e.Button);
 
-        ActivateMainWindowByClick(buttonDown, _window.TabController,
-                                  _window.TabController.PointToScreen(CentreOf(inactivePage)));
+        ActivateMainWindowByClick(buttonDown, _strip, _strip.PointToScreen(CentreOf(inactivePage)));
 
-        Assert.That(_window.TabController.SelectedTab, Is.SameAs(inactivePage),
-                    "A left click that activated the main window did not reach the Tab strip, "
-                    + "so it takes a second click.");
+        Assert.That(buttonsSeen, Is.Empty, "The activation simulated a click on the strip.");
+        Assert.That(_window.Pages.SelectedTab, Is.SameAs(activePage));
+
+        LeftClick(CentreOf(inactivePage));
+
+        Assert.That(_window.Pages.SelectedTab, Is.SameAs(inactivePage), "The click itself did not select the Tab.");
     }
 
     /// <summary>
-    /// A left click that activates the main window reaches a menu bar or toolbar at once; a right
+    /// A click on the strip may have taken the foreground from a hosted PuTTY. If it selects no
+    /// Tab, it still gives the keyboard back to the selected Session.
+    /// </summary>
+    [TestCase("close another Tab")]
+    [TestCase("slide off the close button")]
+    [TestCase("middle-click another Tab")]
+    public void AClickThatSelectsNothingGivesTheKeyboardBack(string click)
+    {
+        RecordingProtocol active = HostATab("active");
+        ConnectionTabPage otherPage = PageOf(HostATab("other"));
+        SelectByLeftClick(PageOf(active));
+        int before = active.FocusCalls;
+
+        Point glyph = CentreOf(_strip.CloseBounds(otherPage));
+        switch (click)
+        {
+            case "close another Tab":
+                LeftClick(glyph);
+                break;
+            case "slide off the close button":
+                Send(WM_LBUTTONDOWN, MK_LBUTTON, glyph);
+                Send(WM_LBUTTONUP, 0, BesideTheLastTab());
+                break;
+            default:
+                MiddleClick(CentreOf(otherPage));
+                break;
+        }
+
+        Assert.That(active.FocusCalls, Is.GreaterThan(before));
+    }
+
+    /// <summary>
+    /// A left click that activates the main window reaches an item on a menu bar or toolbar at once; a right
     /// or middle click gets no simulated left button-down.
     /// </summary>
     [TestCase(typeof(MenuStrip), WM_LBUTTONDOWN, true)]
@@ -407,13 +550,15 @@ public class ConnectionWindowTabClickTests
         using var form = new Form();
         var strip = (ToolStrip)Activator.CreateInstance(stripType)!;
         strip.Dock = DockStyle.Top;
+        ToolStripItem item = strip.Items.Add("an item");
         form.Controls.Add(strip);
         form.Show();
 
+        // The strip hands a button-down on an item to the item, and does not raise its own event.
         var buttonsSeen = new List<MouseButtons>();
-        strip.MouseDown += (sender, e) => buttonsSeen.Add(e.Button);
+        item.MouseDown += (sender, e) => buttonsSeen.Add(e.Button);
 
-        ActivateMainWindowByClick(buttonDown, strip, strip.PointToScreen(new Point(strip.Width - 5, strip.Height / 2)));
+        ActivateMainWindowByClick(buttonDown, strip, strip.PointToScreen(CentreOf(item.Bounds)));
 
         Assert.That(buttonsSeen, expectLeftButtonDown ? Is.EqualTo(new[] { MouseButtons.Left }) : Is.Empty,
                     expectLeftButtonDown
@@ -424,41 +569,29 @@ public class ConnectionWindowTabClickTests
     }
 
     /// <summary>
-    /// The panel's own menu (Rename, for the panel's tab in the documents strip) does not open
-    /// from the session Tab strip.
+    /// The button for the items that do not fit counts as an item: a click on it is the strip's.
     /// </summary>
-    /// <remarks>
-    /// A right button-up on a window with no menu of its own becomes a <c>WM_CONTEXTMENU</c> that
-    /// WinForms passes up to the parent. With the panel menu as the window's
-    /// <c>ContextMenuStrip</c>, a right-click beside the Tabs showed Rename, and a right-click on
-    /// a Tab showed it after the Tab menu.
-    /// </remarks>
-    [TestCase(false, TestName = "Right-clicking empty strip space shows no panel menu")]
-    [TestCase(true, TestName = "Right-clicking a Tab shows the Tab menu and no panel menu")]
-    public void TheSessionStripDoesNotShowThePanelMenu(bool onATab)
+    [Test]
+    public void AClickThatActivatesTheMainWindowReachesAToolbarsOverflowButton()
     {
-        TabPage activePage = PageOf(HostATab("active"));
-        TabPage inactivePage = PageOf(HostATab("inactive"));
-        SelectByLeftClick(activePage, true);
-
-        var panelMenu = new ContextMenuStrip();
-        panelMenu.Items.Add(new ToolStripMenuItem("Rename"));
-        _window.OwnContextMenu(panelMenu);
-        int panelMenuOpenings = 0;
-        panelMenu.Opening += (sender, e) =>
+        using var form = new Form();
+        using var strip = new ToolStrip { Dock = DockStyle.Top };
+        for (int i = 0; i < 20; i++)
         {
-            panelMenuOpenings++;
-            e.Cancel = true;
-        };
+            strip.Items.Add($"button number {i}");
+        }
 
-        RightClick(onATab ? CentreOf(inactivePage) : BesideTheLastTab());
-        Pump();
+        form.Controls.Add(strip);
+        form.Show();
+        Assume.That(strip.OverflowButton.Visible, Is.True, "Everything fits, so there is no overflow button.");
+        int buttonsDown = 0;
+        strip.OverflowButton.MouseDown += (_, _) => buttonsDown++;
+        // Opening its drop-down would show a window that can take the foreground.
+        strip.OverflowButton.DropDown.Opening += (_, e) => e.Cancel = true;
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(panelMenuOpenings, Is.Zero, "The panel's Rename menu opened from the session Tab strip.");
-            Assert.That(_menuOpenings, Is.EqualTo(onATab ? 1 : 0), "The Tab menu opened or failed to open.");
-        });
+        ActivateMainWindowByClick(WM_LBUTTONDOWN, strip, strip.PointToScreen(CentreOf(strip.OverflowButton.Bounds)));
+
+        Assert.That(buttonsDown, Is.EqualTo(1));
     }
 
     /// <summary>
@@ -498,15 +631,17 @@ public class ConnectionWindowTabClickTests
     [TestCase(WM_RBUTTONDOWN, "WM_RBUTTONDOWN", "no click simulated")]
     public void AClickActivationIsLogged(int buttonDown, string buttonName, string outcome)
     {
-        TabPage activePage = PageOf(HostATab("active"));
-        TabPage inactivePage = PageOf(HostATab("inactive"));
-        SelectByLeftClick(activePage, false);
-        int before = Runtime.MessageCollector.Messages.Count();
+        using var form = new Form();
+        var button = new Button();
+        form.Controls.Add(button);
+        form.Show();
+        // A recorder, not a count of the collector's messages: the collector keeps the last 5000,
+        // and once earlier tests have filled it, its count no longer grows.
+        using var recorder = new MessageRecorder();
 
-        ActivateMainWindowByClick(buttonDown, _window.TabController,
-                                  _window.TabController.PointToScreen(CentreOf(inactivePage)));
+        ActivateMainWindowByClick(buttonDown, button, button.PointToScreen(new Point(2, 2)));
 
-        string[] logged = Runtime.MessageCollector.Messages.Skip(before)
+        string[] logged = recorder.Messages
                                  .Select(m => m.Text ?? "")
                                  .Where(t => t.StartsWith("Activation:", StringComparison.Ordinal))
                                  .ToArray();
@@ -517,6 +652,278 @@ public class ConnectionWindowTabClickTests
             Assert.That(logged, Has.Some.Contains("from WM_MOUSEACTIVATE").And.Contains(outcome),
                         "The activation's button decision and its outcome were not logged.");
         });
+    }
+
+    /// <summary>
+    /// The active Tab's connection is the main window's selected connection, which its title shows.
+    /// </summary>
+    [Test]
+    public void SelectingATabMakesItsConnectionTheSelectedOne()
+    {
+        RecordingProtocol first = HostATab("first");
+        RecordingProtocol second = HostATab("second");
+        ConnectionInfo? before = FrmMain.Default.SelectedConnection;
+        try
+        {
+            _window.Pages.SelectedTab = PageOf(first);
+            ConnectionInfo? afterFirst = FrmMain.Default.SelectedConnection;
+            _window.Pages.SelectedTab = PageOf(second);
+            ConnectionInfo? afterSecond = FrmMain.Default.SelectedConnection;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(afterFirst, Is.SameAs(first.InterfaceControl!.Info));
+                Assert.That(afterSecond, Is.SameAs(second.InterfaceControl!.Info));
+            });
+        }
+        finally
+        {
+            FrmMain.Default.SelectedConnection = before;
+        }
+    }
+
+    [Test]
+    public void DisconnectingTheLastTabLeavesTheSessionWindowOpen()
+    {
+        RecordingProtocol only = HostATab("only");
+        bool closed = false;
+        _window.FormClosed += (sender, e) => closed = true;
+
+        RightClick(CentreOf(PageOf(only)));
+        MenuItem("cmenTabDisconnect").PerformClick();
+        MessagePump.UntilIdle();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(closed, Is.False, "The session window closed with its last Tab.");
+            Assert.That(_window.Pages.Tabs.Count, Is.Zero);
+        });
+    }
+
+    /// <summary>
+    /// Leaving ends the Sessions but not their window: a Windows shutdown that another program
+    /// cancels leaves the main window open, and the next Session needs somewhere to go.
+    /// </summary>
+    [Test]
+    public void ClosingAllSessionsLeavesTheWindowReadyForTheNextOne()
+    {
+        RecordingProtocol first = HostATab("first");
+        RecordingProtocol second = HostATab("second");
+
+        _window.CloseSessions();
+        MessagePump.UntilIdle();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.CloseCalls, Is.EqualTo(1));
+            Assert.That(second.CloseCalls, Is.EqualTo(1));
+            Assert.That(_window.Pages.Tabs.Count, Is.Zero);
+            Assert.That(_window.IsDisposed, Is.False, "There is no window left for the next Session.");
+        });
+        ConnectionTabPage next = PageOf(HostATab("next"));
+        Assert.That(next.IsHandleCreated, Is.True, "The next Session's Tab is not on screen.");
+    }
+
+    /// <summary>
+    /// With OpenTabsRightOfSelected on, a new Session's Tab goes right of the active Tab; off, it
+    /// goes last.
+    /// </summary>
+    [TestCase(true, 1, TestName = "With OpenTabsRightOfSelected on, a new Tab goes right of the active one")]
+    [TestCase(false, 3, TestName = "With OpenTabsRightOfSelected off, a new Tab goes last")]
+    public void WhereANewTabGoes(bool openTabsRightOfSelected, int expectedIndex)
+    {
+        bool original = Settings.Default.OpenTabsRightOfSelected;
+        try
+        {
+            Settings.Default.OpenTabsRightOfSelected = openTabsRightOfSelected;
+            ConnectionTabPage firstPage = PageOf(HostATab("first"));
+            HostATab("second");
+            HostATab("third");
+            _window.Pages.SelectedTab = firstPage;
+
+            ConnectionTabPage added = PageOf(HostATab("new"));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(_window.Pages.IndexOf(added), Is.EqualTo(expectedIndex));
+                Assert.That(_window.Pages.SelectedTab, Is.SameAs(added), "The new Tab is not the active one.");
+            });
+        }
+        finally
+        {
+            Settings.Default.OpenTabsRightOfSelected = original;
+        }
+    }
+
+    /// <summary>
+    /// A left click on the active Tab's close glyph closes it; a right click there opens the Tab
+    /// menu as anywhere else on the Tab, and closes nothing.
+    /// </summary>
+    [TestCase(MouseButtons.Left, TestName = "Left-clicking the close glyph closes the Tab")]
+    [TestCase(MouseButtons.Right, TestName = "Right-clicking the close glyph opens the Tab menu and closes nothing")]
+    public void ClickingTheCloseGlyph(MouseButtons button)
+    {
+        RecordingProtocol other = HostATab("other");
+        RecordingProtocol active = HostATab("active");
+        ConnectionTabPage activePage = PageOf(active);
+        SelectByLeftClick(activePage);
+
+        Point glyph = CloseGlyphOf(activePage);
+        if (button == MouseButtons.Left)
+        {
+            LeftClick(glyph);
+        }
+        else
+        {
+            RightClick(glyph);
+        }
+
+        MessagePump.UntilIdle();
+
+        bool left = button == MouseButtons.Left;
+        Assert.Multiple(() =>
+        {
+            Assert.That(active.CloseCalls, Is.EqualTo(left ? 1 : 0), "Whether the active Tab's session was closed.");
+            Assert.That(_window.Pages.Tabs.Contains(activePage), Is.EqualTo(!left),
+                        "Whether the active Tab is still in the strip.");
+            Assert.That(_menuOpenings, Is.EqualTo(left ? 0 : 1), "Whether the Tab menu opened.");
+            Assert.That(other.CloseCalls, Is.Zero, "The other Tab's session was closed.");
+        });
+    }
+
+    /// <summary>
+    /// Reconnect on a Tab's menu closes that Tab's Session and opens its Connection again.
+    /// </summary>
+    /// <remarks>
+    /// The Connections carry a protocol this build does not support, so the new open ends at
+    /// <c>ProtocolFactory</c> with an error naming the protocol, and no session is started. The
+    /// two Tabs carry different protocol numbers, which tells whose Connection was opened.
+    /// </remarks>
+    [Test]
+    public void ReconnectClosesTheTargetsSessionAndOpensItsConnectionAgain()
+    {
+        RecordingProtocol active = HostAnUnopenableTab("active", ActiveProtocol);
+        RecordingProtocol target = HostAnUnopenableTab("target", TargetProtocol);
+        ConnectionTabPage targetPage = PageOf(target);
+        SelectByLeftClick(PageOf(active));
+        using var recorder = new MessageRecorder();
+
+        RightClick(CentreOf(targetPage));
+        MenuItem("cmenTabReconnect").PerformClick();
+        MessagePump.UntilIdle();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(target.CloseCalls, Is.EqualTo(1), "The target's session was not closed.");
+            Assert.That(_window.Pages.Tabs, Does.Not.Contain(targetPage));
+            Assert.That(OpensOf(recorder, TargetProtocol), Is.EqualTo(1),
+                        "The target's Connection was not opened again.");
+            Assert.That(active.CloseCalls, Is.Zero, "The active Tab's session was closed.");
+            Assert.That(OpensOf(recorder, ActiveProtocol), Is.Zero, "The active Tab's Connection was opened.");
+        });
+    }
+
+    /// <summary>
+    /// Duplicate on a Tab's menu opens its Connection once more, and leaves its Session open.
+    /// </summary>
+    /// <remarks>As for Reconnect: the protocol numbers tell whose Connection was opened.</remarks>
+    [Test]
+    public void DuplicateOpensTheTargetsConnectionAndKeepsItsSession()
+    {
+        RecordingProtocol active = HostAnUnopenableTab("active", ActiveProtocol);
+        RecordingProtocol target = HostAnUnopenableTab("target", TargetProtocol);
+        ConnectionTabPage targetPage = PageOf(target);
+        SelectByLeftClick(PageOf(active));
+        using var recorder = new MessageRecorder();
+
+        RightClick(CentreOf(targetPage));
+        MenuItem("cmenTabDuplicateTab").PerformClick();
+        MessagePump.UntilIdle();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(OpensOf(recorder, TargetProtocol), Is.EqualTo(1), "The target's Connection was not opened.");
+            Assert.That(target.CloseCalls, Is.Zero, "Duplicate closed the target's session.");
+            Assert.That(_window.Pages.Tabs, Does.Contain(targetPage));
+            Assert.That(OpensOf(recorder, ActiveProtocol), Is.Zero, "The active Tab's Connection was opened.");
+        });
+    }
+
+    /// <summary>
+    /// Full Screen, SmartSize and PuTTY Settings act on the right-clicked Tab, and bring it to the
+    /// front first (#531). The Session here is neither RDP nor PuTTY, so nothing more happens.
+    /// </summary>
+    [TestCase("cmenTabFullscreen")]
+    [TestCase("cmenTabSmartSize")]
+    [TestCase("cmenTabPuttySettings")]
+    public void ACommandThatNeedsTheSessionInFrontSelectsItsTab(string item)
+    {
+        ConnectionTabPage activePage = PageOf(HostATab("active"));
+        ConnectionTabPage targetPage = PageOf(HostATab("target"));
+        SelectByLeftClick(activePage);
+        RightClick(CentreOf(targetPage));
+        Assume.That(_window.Pages.SelectedTab, Is.SameAs(activePage));
+
+        // The items are hidden for this kind of Session, and a hidden item takes no click.
+        MenuItem(item).Available = true;
+        MenuItem(item).PerformClick();
+
+        Assert.That(_window.Pages.SelectedTab, Is.SameAs(targetPage));
+    }
+
+    /// <summary>Rename Tab asks for the new title, and keeps the old one when that is cancelled (#531).</summary>
+    [Test]
+    public void RenameTabAsksForTheTitleAndKeepsItWhenCancelled()
+    {
+        ConnectionTabPage page = PageOf(HostATab("before"));
+        string before = page.Title;
+        RightClick(CentreOf(page));
+        using var recorder = new MessageRecorder();
+
+        IReadOnlyList<string> opened = ModalDialogProbe.TitlesOpenedBy(
+            () => MenuItem("cmenTabRenameTab").PerformClick());
+
+        Assert.Multiple(() =>
+        {
+            if (ModalDialogProbe.DialogsCanOpen)
+            {
+                Assert.That(opened, Is.EqualTo(new[] { Language.strNewTitle }));
+            }
+            else
+            {
+                // RenameTab logs the refusal itself, so it does not reach the probe.
+                Assert.That(recorder.Matching(MessageClass.ErrorMsg, "RenameTab"), Has.Count.EqualTo(1));
+            }
+
+            Assert.That(page.Title, Is.EqualTo(before));
+        });
+    }
+
+    private const ProtocolType ActiveProtocol = (ProtocolType)901;
+    private const ProtocolType TargetProtocol = (ProtocolType)902;
+
+    private RecordingProtocol HostAnUnopenableTab(string name, ProtocolType protocol)
+    {
+        RecordingProtocol session = HostATab(name);
+        ConnectionInfo info = session.InterfaceControl!.Info;
+        info.Hostname = name + ".example.org";
+        info.Protocol = protocol;
+        return session;
+    }
+
+    /// <summary>
+    /// How many times the Connection with <paramref name="protocol"/> was opened: each open ends in
+    /// an error naming the protocol, by its number.
+    /// </summary>
+    private static int OpensOf(MessageRecorder recorder, ProtocolType protocol) =>
+        recorder.Matching(MessageClass.ErrorMsg, ((int)protocol).ToString(CultureInfo.InvariantCulture)).Count;
+
+    /// <summary>The centre of the close glyph the active Tab draws at its right edge.</summary>
+    private Point CloseGlyphOf(ConnectionTabPage page)
+    {
+        Rectangle glyph = _strip.CloseBounds(page);
+        Assume.That(glyph.IsEmpty, Is.False, "The Tab draws no close glyph.");
+        return CentreOf(glyph);
     }
 
     /// <summary>
@@ -536,18 +943,18 @@ public class ConnectionWindowTabClickTests
 
     private Point BesideTheLastTab()
     {
-        Rectangle lastTab = _window.TabController.GetTabRect(_window.TabController.TabCount - 1);
+        Rectangle lastTab = _strip.TabBounds(_window.Pages.Tabs[^1]);
         var empty = new Point(lastTab.Right + 40, lastTab.Top + lastTab.Height / 2);
-        Assume.That(_window.TabController.ClientRectangle.Contains(empty), Is.True,
+        Assume.That(_strip.ClientRectangle.Contains(empty), Is.True,
                     "The strip is too narrow for a point beside its last Tab.");
         return empty;
     }
 
     /// <returns>The selected Tab between the button going down and coming up.</returns>
-    private TabPage? MiddleClick(Point location)
+    private ConnectionTabPage? MiddleClick(Point location)
     {
         Send(WM_MBUTTONDOWN, MK_MBUTTON, location);
-        TabPage? selectedAfterButtonDown = _window.TabController.SelectedTab;
+        ConnectionTabPage? selectedAfterButtonDown = _window.Pages.SelectedTab;
         Send(WM_MBUTTONUP, 0, location);
         return selectedAfterButtonDown;
     }
@@ -563,7 +970,7 @@ public class ConnectionWindowTabClickTests
     private RdpProtocol HostAnRdpTab(string name)
     {
         var connectionInfo = new ConnectionInfo { Name = name };
-        TabPage tabPage = _window.AddConnectionTab(connectionInfo)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(connectionInfo)
                           ?? throw new AssertionException("AddConnectionTab returned no tab page.");
         var protocol = new RdpProtocol();
         protocol.InterfaceControl = new InterfaceControl(tabPage, protocol, connectionInfo);
@@ -575,7 +982,7 @@ public class ConnectionWindowTabClickTests
     private T Host<T>(T protocol, string name) where T : ProtocolBase
     {
         var connectionInfo = new ConnectionInfo { Name = name };
-        TabPage tabPage = _window.AddConnectionTab(connectionInfo)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(connectionInfo)
                           ?? throw new AssertionException("AddConnectionTab returned no tab page.");
 
         protocol.InterfaceControl = new InterfaceControl(tabPage, protocol, connectionInfo);
@@ -586,56 +993,46 @@ public class ConnectionWindowTabClickTests
         return protocol;
     }
 
-    private static TabPage PageOf(ProtocolBase protocol) =>
-        protocol.InterfaceControl?.Parent as TabPage
+    private static ConnectionTabPage PageOf(ProtocolBase protocol) =>
+        protocol.InterfaceControl?.Parent as ConnectionTabPage
         ?? throw new AssertionException("The protocol was not hosted in a tab page.");
 
     private ToolStripItem MenuItem(string name) =>
         _window.cmenTab.Items[name] ?? throw new AssertionException($"The Tab menu has no item {name}.");
 
-    /// <summary>
-    /// Makes <paramref name="page"/> the active Tab the way a user's left click leaves it: the
-    /// native control has selected it on the button going down, and the handler then sees the
-    /// button come up.
-    /// </summary>
-    /// <remarks>
-    /// The button-down itself is not sent: comctl32 may start a drag-detect loop on it, which
-    /// would wait for real mouse input.
-    /// </remarks>
-    private void SelectByLeftClick(TabPage page, bool mainWindowIsForeground)
+    /// <summary>Makes <paramref name="page"/> the active Tab by a left click on it.</summary>
+    private void SelectByLeftClick(ConnectionTabPage page)
     {
-        _window.MainWindowIsForeground = () => mainWindowIsForeground;
-        _window.TabController.SelectedTab = page;
-        Send(WM_LBUTTONUP, 0, CentreOf(page));
-        Assume.That(_window.TabController.SelectedTab, Is.SameAs(page), "The setup could not select the Tab.");
+        LeftClick(CentreOf(page));
+        Assume.That(_window.Pages.SelectedTab, Is.SameAs(page), "The setup could not select the Tab.");
+    }
+
+    private void LeftClick(Point location)
+    {
+        Send(WM_LBUTTONDOWN, MK_LBUTTON, location);
+        Send(WM_LBUTTONUP, 0, location);
     }
 
     /// <returns>The selected Tab between the button going down and coming up.</returns>
-    private TabPage? RightClick(Point location)
+    private ConnectionTabPage? RightClick(Point location)
     {
         Send(WM_RBUTTONDOWN, MK_RBUTTON, location);
-        TabPage? selectedAfterButtonDown = _window.TabController.SelectedTab;
+        ConnectionTabPage? selectedAfterButtonDown = _window.Pages.SelectedTab;
         Send(WM_RBUTTONUP, 0, location);
         return selectedAfterButtonDown;
     }
 
-    private Point CentreOf(TabPage page)
+    private static Point CentreOf(Rectangle bounds) =>
+        new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
+
+    private Point CentreOf(ConnectionTabPage page)
     {
-        Rectangle rect = _window.TabController.GetTabRect(_window.TabController.TabPages.IndexOf(page));
+        Rectangle rect = _strip.TabBounds(page);
         // Left of centre, away from the close button the selected Tab draws at its right edge.
         return new Point(rect.Left + rect.Width / 4, rect.Top + rect.Height / 2);
     }
 
     private void Send(int message, int keys, Point location) =>
-        NativeMethods.SendMessage(_window.TabController.Handle, message, (IntPtr)keys,
+        NativeMethods.SendMessage(_strip.Handle, message, (IntPtr)keys,
                                   (IntPtr)((location.Y << 16) | (location.X & 0xFFFF)));
-
-    private static void Pump()
-    {
-        for (int i = 0; i < 40; i++)
-        {
-            Application.DoEvents();
-            Thread.Sleep(5);
-        }
-    }
 }

@@ -34,7 +34,9 @@ public sealed partial class InterfaceControl
         {
             Runtime.MessageCollector.AddMessage(
                 Messages.MessageClass.ErrorMsg,
-                "Couldn\'t create new InterfaceControl" + Environment.NewLine + ex.Message);
+                "Couldn\'t create new InterfaceControl" + Environment.NewLine + ex.Message,
+                Messages.MessageBoxKind.UserAction,
+                ConnectionInitiator.OpenFailedHeading(info));
         }
     }
 
@@ -57,7 +59,7 @@ public sealed partial class InterfaceControl
         catch (Exception ex)
         {
             Runtime.MessageCollector.AddMessage(Messages.MessageClass.WarningMsg,
-                "A protocol failed to handle a DPI change" + Environment.NewLine + ex.Message, true);
+                "A protocol failed to handle a DPI change" + Environment.NewLine + ex.Message);
         }
     }
 }

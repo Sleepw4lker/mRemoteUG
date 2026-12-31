@@ -29,8 +29,6 @@ public sealed partial class StartupExitPage
         Settings.Default.SaveConsOnExit = chkSaveConsOnExit.Checked;
         Settings.Default.OpenConsFromLastSession = chkReconnectOnStart.Checked;
         Settings.Default.SingleInstance = chkSingleInstance.Checked;
-
-        Settings.Default.Save();
     }
 
     private void StartupExitPage_Load(object sender, EventArgs e)

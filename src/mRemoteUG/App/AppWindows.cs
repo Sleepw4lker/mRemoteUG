@@ -13,5 +13,4 @@ public static class AppWindows
     }
 
     internal static ConfigWindow ConfigForm { get; set; } = new ConfigWindow();
-    internal static ErrorAndInfoWindow ErrorsForm { get; set; } = new ErrorAndInfoWindow();
 }

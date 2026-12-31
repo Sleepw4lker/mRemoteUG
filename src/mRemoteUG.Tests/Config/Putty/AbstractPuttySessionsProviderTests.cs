@@ -15,6 +15,9 @@ namespace mRemoteUG.Tests.Config.Putty;
 public class AbstractPuttySessionsProviderTests
 {
     private static readonly string[] s_aBArguments = { "a b" };
+    private static readonly string[] s_encodedAndPlain = { "a%20b", "plain" };
+    private static readonly string[] s_aBAndAC = { "a b", "a c" };
+    private static readonly string[] s_encodedABAndAC = { "a%20b", "a%20c" };
 
     // Rebuilt for every test in Setup: each test starts from an empty provider.
     private FakeProvider _provider = null!;
@@ -44,8 +47,6 @@ public class AbstractPuttySessionsProviderTests
     [Test]
     public void AnEncodedNameIsAddedOnlyOnce()
     {
-        // The stored name is compared with the decoded names already in the tree, so every
-        // read offers "a%20b" again; the duplicate check is what keeps it to one session.
         _provider.Stored["a%20b"] = new PuttySessionInfo { Name = "a b" };
 
         _provider.GetSessions();
@@ -55,6 +56,37 @@ public class AbstractPuttySessionsProviderTests
         {
             Assert.That(_provider.GetSessions().Select(s => s.Name), Is.EqualTo(s_aBArguments));
             Assert.That(_changes, Has.Count.EqualTo(1));
+        });
+    }
+
+    /// <summary>
+    /// A refresh compares the stored names with the tree's after decoding both, so a session
+    /// already in the tree is not read again (#386). Comparing the stored "a%20b" with the
+    /// tree's "a b" used to read every %-encoded session again on every refresh.
+    /// </summary>
+    [Test]
+    public void ARefreshDoesNotReadAnEncodedSessionAlreadyInTheTreeAgain()
+    {
+        _provider.Stored["a%20b"] = new PuttySessionInfo { Name = "a b" };
+        _provider.Stored["plain"] = new PuttySessionInfo { Name = "plain" };
+
+        _provider.GetSessions();
+        _provider.GetSessions();
+
+        Assert.That(_provider.Reads, Is.EquivalentTo(s_encodedAndPlain));
+    }
+
+    [Test]
+    public void ARefreshReadsASessionThatDecodesToANewName()
+    {
+        _provider.Stored["a%20b"] = new PuttySessionInfo { Name = "a b" };
+        _provider.GetSessions();
+        _provider.Stored["a%20c"] = new PuttySessionInfo { Name = "a c" };
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_provider.GetSessions().Select(s => s.Name), Is.EquivalentTo(s_aBAndAC));
+            Assert.That(_provider.Reads, Is.EquivalentTo(s_encodedABAndAC));
         });
     }
 
@@ -125,8 +157,12 @@ public class AbstractPuttySessionsProviderTests
             return Stored.Keys.ToArray();
         }
 
+        /// <summary>The stored names <see cref="GetSession"/> was asked for, in order.</summary>
+        public List<string> Reads { get; } = new();
+
         public override PuttySessionInfo GetSession(string sessionName)
         {
+            Reads.Add(sessionName);
             return Stored[sessionName];
         }
 

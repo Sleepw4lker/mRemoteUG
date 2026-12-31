@@ -24,6 +24,23 @@ public class SelectedConnectionDeletionConfirmerTests
         Assert.That(deletionConfirmer.Confirm(_testConnectionInfo), Is.False);
     }
 
+    [Test]
+    public void NothingToDeleteIsRefusedWithoutAsking()
+    {
+        int prompts = 0;
+        var deletionConfirmer = new SelectedConnectionDeletionConfirmer((_, _, _, _) =>
+        {
+            prompts++;
+            return DialogResult.Yes;
+        });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(deletionConfirmer.Confirm(null), Is.False);
+            Assert.That(prompts, Is.Zero);
+        });
+    }
+
     private DialogResult MockClickYes(string promptMessage, string title, MessageBoxButtons buttons,
                                       MessageBoxIcon icon)
     {

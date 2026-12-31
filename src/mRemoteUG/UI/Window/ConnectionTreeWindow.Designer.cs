@@ -182,7 +182,6 @@ namespace mRemoteUG.UI.Window
             this.HideOnClose = true;
             this.Icon = global::mRemoteUG.Resources.Root_Icon;
             this.Name = "ConnectionTreeWindow";
-            this.TabText = "Connections";
             this.Text = "Connections";
             this.Load += new System.EventHandler(this.Tree_Load);
             this.pnlSearch.ResumeLayout(false);

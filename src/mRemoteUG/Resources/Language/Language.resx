@@ -148,12 +148,6 @@ Includes PuTTY (© Simon Tatham, MIT), Serilog (© Serilog Contributors, Apache 
   <data name="strAlwaysConnectEvenIfAuthFails" xml:space="preserve">
     <value>Always connect, even if authentication fails</value>
   </data>
-  <data name="strAlwaysShowPanelSelection" xml:space="preserve">
-    <value>Always show panel selection dialog when opening connections</value>
-  </data>
-  <data name="strAlwaysShowPanelTabs" xml:space="preserve">
-    <value>Always show panel tabs</value>
-  </data>
   <data name="strAlwaysShowSysTrayIcon" xml:space="preserve">
     <value>Always show notification area icon</value>
   </data>
@@ -183,9 +177,6 @@ Includes PuTTY (© Simon Tatham, MIT), Serilog (© Serilog Contributors, Apache 
   </data>
   <data name="strButtonLaunchPutty" xml:space="preserve">
     <value>Launch PuTTY</value>
-  </data>
-  <data name="strButtonNew" xml:space="preserve">
-    <value>&amp;New</value>
   </data>
   <data name="strButtonOK" xml:space="preserve">
     <value>&amp;OK</value>
@@ -217,8 +208,8 @@ Includes PuTTY (© Simon Tatham, MIT), Serilog (© Serilog Contributors, Apache 
   <data name="strCategoryRedirect" xml:space="preserve">
     <value>Redirect</value>
   </data>
-  <data name="strCheckboxAutomaticReconnect" xml:space="preserve">
-    <value>Automatically try to reconnect when disconnected from server (RDP &amp;&amp; ICA only)</value>
+  <data name="strCategorySecurity" xml:space="preserve">
+    <value>Security</value>
   </data>
   <data name="strCheckboxDomain" xml:space="preserve">
     <value>Domain</value>
@@ -238,20 +229,11 @@ Includes PuTTY (© Simon Tatham, MIT), Serilog (© Serilog Contributors, Apache 
   <data name="strCheckboxUsername" xml:space="preserve">
     <value>Username</value>
   </data>
-  <data name="strChoosePanelBeforeConnecting" xml:space="preserve">
-    <value>Choose panel before connecting</value>
-  </data>
   <data name="strCollapseAllFolders" xml:space="preserve">
     <value>Collapse all folders</value>
   </data>
-  <data name="strColumnMessage" xml:space="preserve">
-    <value>Message</value>
-  </data>
   <data name="strCommandLineArgsCouldNotBeParsed" xml:space="preserve">
     <value>Couldn't parse command line args!</value>
-  </data>
-  <data name="strCompatibilityProblemDetected" xml:space="preserve">
-    <value>Compatibility problem detected</value>
   </data>
   <data name="strConfigPropertyGridButtonIconClickFailed" xml:space="preserve">
     <value>btnIcon_Click failed!</value>
@@ -278,9 +260,6 @@ Includes PuTTY (© Simon Tatham, MIT), Serilog (© Serilog Contributors, Apache 
     <value>Do you want to close the connection:
 "{0}"?</value>
   </data>
-  <data name="strConfirmCloseConnectionPanelMainInstruction" xml:space="preserve">
-    <value>Are you sure you want to close the panel, "{0}"? Any connections that it contains will also be closed.</value>
-  </data>
   <data name="strConfirmDeleteNodeConnection" xml:space="preserve">
     <value>Are you sure you want to delete the connection, "{0}"?</value>
   </data>
@@ -290,11 +269,11 @@ Includes PuTTY (© Simon Tatham, MIT), Serilog (© Serilog Contributors, Apache 
   <data name="strConfirmDeleteNodeFolderNotEmpty" xml:space="preserve">
     <value>Are you sure you want to delete the folder, "{0}"? Any folders or connections that it contains will also be deleted.</value>
   </data>
+  <data name="strConfirmCloseOtherTabsMainInstruction" xml:space="preserve">
+    <value>Do you want to close all other connections?</value>
+  </data>
   <data name="strConfirmExitMainInstruction" xml:space="preserve">
     <value>Do you want to close all open connections?</value>
-  </data>
-  <data name="strConfirmResetLayout" xml:space="preserve">
-    <value>Are you sure you want to reset the panels to their default layout?</value>
   </data>
   <data name="strConnect" xml:space="preserve">
     <value>Connect</value>
@@ -330,6 +309,12 @@ Error Description: {1}</value>
   </data>
   <data name="strConnections" xml:space="preserve">
     <value>Connections</value>
+  </data>
+  <data name="strConnectionsTabToolTip" xml:space="preserve">
+    <value>Connections (Ctrl+Alt+C)</value>
+  </data>
+  <data name="strNoConnections" xml:space="preserve">
+    <value>(No connections)</value>
   </data>
   <data name="strConnectionSetDefaultPortFailed" xml:space="preserve">
     <value>Couldn't set default port!</value>
@@ -374,9 +359,6 @@ Starting with new connections file.</value>
   <data name="strDetect" xml:space="preserve">
     <value>Detect</value>
   </data>
-  <data name="strDontConnectToConsoleSessionMenuItem" xml:space="preserve">
-    <value>Don't connect to console session</value>
-  </data>
   <data name="strDontConnectWhenAuthFails" xml:space="preserve">
     <value>Don't connect if authentication fails</value>
   </data>
@@ -401,21 +383,14 @@ Starting with new connections file.</value>
   <data name="strErrorDecryptionFailed" xml:space="preserve">
     <value>Decryption failed. {0}</value>
   </data>
-  <data name="strErrorEncryptionFailed" xml:space="preserve">
-    <value>Encryption failed. {0}</value>
-  </data>
-  <data name="strErrorFipsPolicyIncompatible" xml:space="preserve">
-    <value>The Windows security setting, "System cryptography: Use FIPS compliant algorithms for encryption, hashing, and signing", is enabled. 
-
-See the Microsoft Support article at http://support.microsoft.com/kb/811833 for more information.
-
-{0} is not fully FIPS compliant. Click OK to proceed at your own discretion, or Cancel to Exit.</value>
-  </data>
   <data name="strErrors" xml:space="preserve">
     <value>Errors</value>
   </data>
-  <data name="strErrorStartupConnectionFileLoad" xml:space="preserve">
-    <value>The startup connection file could not be loaded.{0}{0}{2}{0}{3}{0}{0}In order to prevent data loss, {1} will now exit.</value>
+  <data name="strExitWithoutSavingContent" xml:space="preserve">
+    <value>The connections file "{0}" could not be saved. If you exit now, the changes made since it was last saved are lost. Choose No to stay and try again, for example after making the file writable or saving it elsewhere with Connection File &gt; Save Connection File As in the "..." menu.</value>
+  </data>
+  <data name="strExitWithoutSavingMainInstruction" xml:space="preserve">
+    <value>Exit without saving the connections?</value>
   </data>
   <data name="strExpandAllFolders" xml:space="preserve">
     <value>Expand all folders</value>
@@ -423,11 +398,40 @@ See the Microsoft Support article at http://support.microsoft.com/kb/811833 for 
   <data name="strExport" xml:space="preserve">
     <value>Export</value>
   </data>
+  <data name="strExportCsvPasswordsWarningContent" xml:space="preserve">
+    <value>A CSV file stores passwords as plain text. Anyone who can read the file can read every password in it, including the RD Gateway passwords. Do you want to export the passwords?</value>
+  </data>
+  <data name="strExportCsvPasswordsWarningMainInstruction" xml:space="preserve">
+    <value>The exported file will contain the passwords unencrypted.</value>
+  </data>
   <data name="strExportEverything" xml:space="preserve">
     <value>Export everything</value>
   </data>
   <data name="strExportFile" xml:space="preserve">
     <value>Export File</value>
+  </data>
+  <data name="strExportFileCouldNotBeWritten" xml:space="preserve">
+    <value>Export file "{0}" could not be written!</value>
+  </data>
+  <data name="strExportWeakerThanFileMainInstruction" xml:space="preserve">
+    <value>Anyone could read this export</value>
+  </data>
+  <data name="strExportWeakerThanFileContent" xml:space="preserve">
+    <value>The open connections file needs a password or a certificate to be opened, but the export to "{0}" would only be obfuscated: anyone who gets a copy can read the hostnames and everything else in it.
+
+This happens when the file was opened with its certificate and is exported in the 2.9 compatible format, which has no certificate slots, or when the file password has been removed since the file was opened.
+
+Write the export anyway?</value>
+  </data>
+  <data name="strExportOpensWithLessMainInstruction" xml:space="preserve">
+    <value>This export opens without the certificate</value>
+  </data>
+  <data name="strExportOpensWithLessContent" xml:space="preserve">
+    <value>The open connections file cannot be opened without a certificate, but the export to "{0}" would open with the password alone: anyone who gets a copy and knows or guesses the password can read it.
+
+This happens when a file protected by a certificate and a password is exported in the 2.9 compatible format, which has no certificate slots.
+
+Write the export anyway?</value>
   </data>
   <data name="strExportItems" xml:space="preserve">
     <value>Export Items</value>
@@ -468,17 +472,8 @@ See the Microsoft Support article at http://support.microsoft.com/kb/811833 for 
   <data name="strFullscreen" xml:space="preserve">
     <value>Fullscreen</value>
   </data>
-  <data name="strGeneral" xml:space="preserve">
-    <value>General</value>
-  </data>
-  <data name="strGetConnectionInfoFromXmlFailed" xml:space="preserve">
-    <value>An error occured while loading the connection entry for "{0}" from "{1}". {2}</value>
-  </data>
-  <data name="strGroupboxAutomaticReconnect" xml:space="preserve">
-    <value>Automatic Reconnect</value>
-  </data>
-  <data name="strIdentifyQuickConnectTabs" xml:space="preserve">
-    <value>Identify quick connect tabs by adding the prefix "Quick:"</value>
+  <data name="strGroupboxDisconnected" xml:space="preserve">
+    <value>Disconnected</value>
   </data>
   <data name="strImportFileFailedContent" xml:space="preserve">
     <value>An error occurred while importing the file "{0}".</value>
@@ -498,9 +493,6 @@ See the Microsoft Support article at http://support.microsoft.com/kb/811833 for 
   <data name="strLabelClosingConnections" xml:space="preserve">
     <value>When closing connections:</value>
   </data>
-  <data name="strLabelConnect" xml:space="preserve">
-    <value>&amp;Connect:</value>
-  </data>
   <data name="strLabelDomain" xml:space="preserve">
     <value>Domain:</value>
   </data>
@@ -519,9 +511,6 @@ See the Microsoft Support article at http://support.microsoft.com/kb/811833 for 
   <data name="strLabelReleasedUnderGPL" xml:space="preserve">
     <value>Released under the GNU General Public License (GPL)</value>
   </data>
-  <data name="strLabelSelectPanel" xml:space="preserve">
-    <value>Select a panel from the list below or click New to add a new one. Click OK to continue.</value>
-  </data>
   <data name="strLabelServerStatus" xml:space="preserve">
     <value>Server Status:</value>
   </data>
@@ -534,35 +523,35 @@ See the Microsoft Support article at http://support.microsoft.com/kb/811833 for 
   <data name="strLoadFromXmlFailed" xml:space="preserve">
     <value>Load From XML failed!</value>
   </data>
+  <data name="strAllTabs" xml:space="preserve">
+    <value>All tabs</value>
+  </data>
+  <data name="strSwitchToTab" xml:space="preserve">
+    <value>Switch to</value>
+  </data>
+  <data name="strMinimizeWindow" xml:space="preserve">
+    <value>Minimize</value>
+  </data>
+  <data name="strMaximizeWindow" xml:space="preserve">
+    <value>Maximize</value>
+  </data>
+  <data name="strRestoreWindow" xml:space="preserve">
+    <value>Restore</value>
+  </data>
+  <data name="strMainMenu" xml:space="preserve">
+    <value>Main menu</value>
+  </data>
   <data name="strMenuAbout" xml:space="preserve">
     <value>About</value>
   </data>
-  <data name="strMenuAddConnectionPanel" xml:space="preserve">
-    <value>Add Connection Panel</value>
+  <data name="strMenuCloseOtherTabs" xml:space="preserve">
+    <value>Close Other Tabs</value>
   </data>
   <data name="strMenuConfig" xml:space="preserve">
     <value>Config</value>
   </data>
-  <data name="strMenuConnect" xml:space="preserve">
-    <value>Connect</value>
-  </data>
-  <data name="strMenuConnectionPanels" xml:space="preserve">
-    <value>Connection Panels</value>
-  </data>
-  <data name="strMenuConnections" xml:space="preserve">
-    <value>Connections</value>
-  </data>
-  <data name="strMenuConnectionsAndConfig" xml:space="preserve">
-    <value>Connections and Config</value>
-  </data>
-  <data name="strMenuCopy" xml:space="preserve">
-    <value>Copy</value>
-  </data>
-  <data name="strMenuCtrlAltDel" xml:space="preserve">
-    <value>Ctrl-Alt-Del</value>
-  </data>
-  <data name="strMenuCtrlEsc" xml:space="preserve">
-    <value>Ctrl-Esc</value>
+  <data name="strMenuConnectionFile" xml:space="preserve">
+    <value>Connection File</value>
   </data>
   <data name="strMenuDelete" xml:space="preserve">
     <value>Delete...</value>
@@ -591,53 +580,26 @@ See the Microsoft Support article at http://support.microsoft.com/kb/811833 for 
   <data name="strMenuExit" xml:space="preserve">
     <value>Exit</value>
   </data>
-  <data name="strMenuExternalTools" xml:space="preserve">
-    <value>External Tools</value>
-  </data>
-  <data name="strMenuFile" xml:space="preserve">
-    <value>&amp;File</value>
-  </data>
   <data name="strMenuFullScreen" xml:space="preserve">
     <value>Full Screen</value>
   </data>
   <data name="strMenuFullScreenRDP" xml:space="preserve">
     <value>Full Screen (RDP)</value>
   </data>
-  <data name="strMenuHelp" xml:space="preserve">
-    <value>&amp;Help</value>
-  </data>
-  <data name="strMenuJumpTo" xml:space="preserve">
-    <value>Jump To</value>
-  </data>
   <data name="strMenuNewConnectionFile" xml:space="preserve">
     <value>New Connection File</value>
-  </data>
-  <data name="strMenuNotifications" xml:space="preserve">
-    <value>Notifications</value>
-  </data>
-  <data name="strMenuNotificationsCopyAll" xml:space="preserve">
-    <value>Copy All</value>
-  </data>
-  <data name="strMenuNotificationsDelete" xml:space="preserve">
-    <value>Delete</value>
-  </data>
-  <data name="strMenuNotificationsDeleteAll" xml:space="preserve">
-    <value>Delete All</value>
   </data>
   <data name="strMenuOpenConnectionFile" xml:space="preserve">
     <value>Open Connection File...</value>
   </data>
+  <data name="strMenuOpenLogFile" xml:space="preserve">
+    <value>Open Log File</value>
+  </data>
   <data name="strMenuOptions" xml:space="preserve">
     <value>Options</value>
   </data>
-  <data name="strMenuQuickConnectToolbar" xml:space="preserve">
-    <value>Quick Connect Toolbar</value>
-  </data>
   <data name="strMenuReconnect" xml:space="preserve">
     <value>Reconnect</value>
-  </data>
-  <data name="strMenuRefreshScreen" xml:space="preserve">
-    <value>Refresh Screen (VNC)</value>
   </data>
   <data name="strMenuRename" xml:space="preserve">
     <value>Rename</value>
@@ -651,17 +613,11 @@ See the Microsoft Support article at http://support.microsoft.com/kb/811833 for 
   <data name="strMenuRenameTab" xml:space="preserve">
     <value>Rename Tab</value>
   </data>
-  <data name="strMenuResetLayout" xml:space="preserve">
-    <value>Reset layout</value>
-  </data>
   <data name="strMenuSaveConnectionFile" xml:space="preserve">
     <value>Save Connection File</value>
   </data>
   <data name="strMenuSaveConnectionFileAs" xml:space="preserve">
     <value>Save Connection File As...</value>
-  </data>
-  <data name="strMenuSendSpecialKeys" xml:space="preserve">
-    <value>Send Special Keys (VNC)</value>
   </data>
   <data name="strMenuShowHelpText" xml:space="preserve">
     <value>&amp;Show Help Text</value>
@@ -669,20 +625,8 @@ See the Microsoft Support article at http://support.microsoft.com/kb/811833 for 
   <data name="strMenuSmartSize" xml:space="preserve">
     <value>SmartSize (RDP/VNC)</value>
   </data>
-  <data name="strMenuStartChat" xml:space="preserve">
-    <value>Start Chat (VNC)</value>
-  </data>
-  <data name="strMenuTools" xml:space="preserve">
-    <value>&amp;Tools</value>
-  </data>
-  <data name="strMenuTransferFile" xml:space="preserve">
-    <value>Transfer File (SSH)</value>
-  </data>
   <data name="strMenuView" xml:space="preserve">
     <value>&amp;View</value>
-  </data>
-  <data name="strMenuViewOnly" xml:space="preserve">
-    <value>View Only (VNC)</value>
   </data>
   <data name="strMinimizeToSysTray" xml:space="preserve">
     <value>Minimize to notification area</value>
@@ -711,9 +655,6 @@ See the Microsoft Support article at http://support.microsoft.com/kb/811833 for 
   <data name="strNewFolder" xml:space="preserve">
     <value>New Folder</value>
   </data>
-  <data name="strNewPanel" xml:space="preserve">
-    <value>New Panel</value>
-  </data>
   <data name="strNewTitle" xml:space="preserve">
     <value>New Title</value>
   </data>
@@ -730,17 +671,20 @@ If you run into such an error, please create a new connection file!</value>
   <data name="strOpenNewTabRight" xml:space="preserve">
     <value>Open new tab to the right of the currently selected tab</value>
   </data>
-  <data name="strPanelName" xml:space="preserve">
-    <value>Panel Name</value>
-  </data>
   <data name="strPasswordProtect" xml:space="preserve">
-    <value>Password protect</value>
+    <value>Protect the file with a password</value>
+  </data>
+  <data name="strPropertyDescriptionPasswordProtect" xml:space="preserve">
+    <value>Yes asks for a password, which is then needed to open the connections file; No removes it. Either saves the file at once. A file opened with a certificate shows No here even when it has a password, and Yes sets a new one. Certificates that open the file are under Options &gt; Security &gt; Key slots...</value>
+  </data>
+  <data name="strPasswordStatusBrokenUnicode" xml:space="preserve">
+    <value>The password contains a broken character. Type it again rather than pasting it.</value>
   </data>
   <data name="strPasswordStatusMustMatch" xml:space="preserve">
     <value>Both passwords must match.</value>
   </data>
   <data name="strPasswordStatusTooShort" xml:space="preserve">
-    <value>The password must be at least 3 characters long.</value>
+    <value>The password must be at least 8 characters long.</value>
   </data>
   <data name="strPasswordStatusWhitespace" xml:space="preserve">
     <value>The password must not be made of spaces only.</value>
@@ -787,14 +731,8 @@ If you run into such an error, please create a new connection file!</value>
   <data name="strPropertyDescriptionLoadBalanceInfo" xml:space="preserve">
     <value>Specifies the load balancing information for use by load balancing routers to choose the best server.</value>
   </data>
-  <data name="strPropertyDescriptionMACAddress" xml:space="preserve">
-    <value>Enter the MAC address of the remote host if you wish to use it in an external tool.</value>
-  </data>
   <data name="strPropertyDescriptionName" xml:space="preserve">
     <value>This is the name that will be displayed in the connections tree.</value>
-  </data>
-  <data name="strPropertyDescriptionPanel" xml:space="preserve">
-    <value>Sets the panel in which the connection will open.</value>
   </data>
   <data name="strPropertyDescriptionPassword" xml:space="preserve">
     <value>Enter your password.</value>
@@ -901,14 +839,8 @@ If you run into such an error, please create a new connection file!</value>
   <data name="strPropertyNameLoadBalanceInfo" xml:space="preserve">
     <value>Load Balance Info</value>
   </data>
-  <data name="strPropertyNameMACAddress" xml:space="preserve">
-    <value>MAC Address</value>
-  </data>
   <data name="strPropertyNameName" xml:space="preserve">
     <value>Name</value>
-  </data>
-  <data name="strPropertyNamePanel" xml:space="preserve">
-    <value>Panel</value>
   </data>
   <data name="strPropertyNamePassword" xml:space="preserve">
     <value>Password</value>
@@ -1021,15 +953,6 @@ Message:
   <data name="strPuttyTitle" xml:space="preserve">
     <value>PuTTY Title: {0}</value>
   </data>
-  <data name="strQuick" xml:space="preserve">
-    <value>Quick: {0}</value>
-  </data>
-  <data name="strQuickConnectAddFailed" xml:space="preserve">
-    <value>Quick Connect Add Failed!</value>
-  </data>
-  <data name="strQuickConnectFailed" xml:space="preserve">
-    <value>Creating quick connect failed</value>
-  </data>
   <data name="strRadioCloseWarnAll" xml:space="preserve">
     <value>&amp;Warn me when closing connections</value>
   </data>
@@ -1066,23 +989,20 @@ Message:
   <data name="strRdpControlCreationFailed" xml:space="preserve">
     <value>Couldn't create RDP control, please check mRemoteUG requirements.</value>
   </data>
-  <data name="strRDPDisableCursorblinking" xml:space="preserve">
-    <value>Disable Cursor blinking</value>
-  </data>
-  <data name="strRDPDisableCursorShadow" xml:space="preserve">
-    <value>Disable Cursor Shadow</value>
-  </data>
-  <data name="strRDPDisableFullWindowdrag" xml:space="preserve">
-    <value>Disable Full Window drag</value>
-  </data>
-  <data name="strRDPDisableMenuAnimations" xml:space="preserve">
-    <value>Disable Menu Animations</value>
-  </data>
   <data name="strRDPDisableThemes" xml:space="preserve">
     <value>Disable Themes</value>
   </data>
   <data name="strRDPDisableWallpaper" xml:space="preserve">
     <value>Disable Wallpaper</value>
+  </data>
+  <data name="strRdpDisconnectReasonUnknown" xml:space="preserve">
+    <value>The connection was lost (RDP disconnect code {0}).</value>
+  </data>
+  <data name="strRdpFatalErrorHint" xml:space="preserve">
+    <value>To connect again, right-click the tab and choose Reconnect.</value>
+  </data>
+  <data name="strRdpFatalErrorReason" xml:space="preserve">
+    <value>{0} (RDP error code {1})</value>
   </data>
   <data name="strRdpDisconnected" xml:space="preserve">
     <value>RDP disconnected!</value>
@@ -1189,9 +1109,6 @@ Message:
   <data name="strReconnectAtStartup" xml:space="preserve">
     <value>Reconnect to previously opened sessions on startup</value>
   </data>
-  <data name="strRemoveAll" xml:space="preserve">
-    <value>Remove All</value>
-  </data>
   <data name="strRename" xml:space="preserve">
     <value>Rename</value>
   </data>
@@ -1201,17 +1118,11 @@ Message:
   <data name="strSave" xml:space="preserve">
     <value>Save</value>
   </data>
-  <data name="strSaveAll" xml:space="preserve">
-    <value>Save All</value>
-  </data>
   <data name="strSaveConnectionsFileBeforeOpeningAnother" xml:space="preserve">
     <value>Do you want to save the current connections file before loading another?</value>
   </data>
   <data name="strSaveConsOnExit" xml:space="preserve">
     <value>Save connections on exit</value>
-  </data>
-  <data name="strSaveImageFilter" xml:space="preserve">
-    <value>Graphics Interchange Format File (.gif)|*.gif|Joint Photographic Experts Group File (.jpeg)|*.jpeg|Joint Photographic Experts Group File (.jpg)|*.jpg|Portable Network Graphics File (.png)|*.png</value>
   </data>
   <data name="strScreen" xml:space="preserve">
     <value>Screen</value>
@@ -1267,17 +1178,14 @@ Message:
   <data name="strStatus" xml:space="preserve">
     <value>Status</value>
   </data>
-  <data name="strSwitchToErrorsAndInfos" xml:space="preserve">
-    <value>Switch to Notifications panel on:</value>
-  </data>
   <data name="strTabAdvanced" xml:space="preserve">
     <value>Advanced</value>
   </data>
   <data name="strTabAppearance" xml:space="preserve">
     <value>Appearance</value>
   </data>
-  <data name="strTabsAndPanels" xml:space="preserve">
-    <value>Tabs &amp;&amp; Panels</value>
+  <data name="strTabs" xml:space="preserve">
+    <value>Tabs</value>
   </data>
   <data name="strTelnet" xml:space="preserve">
     <value>Telnet</value>
@@ -1311,9 +1219,6 @@ Message:
   </data>
   <data name="strTitlePasswordWithName" xml:space="preserve">
     <value>Password for {0}</value>
-  </data>
-  <data name="strTitleSelectPanel" xml:space="preserve">
-    <value>Select Panel</value>
   </data>
   <data name="strTitleWarning" xml:space="preserve">
     <value>Warning ({0})</value>
@@ -1396,9 +1301,6 @@ Message:
   <data name="strDebug" xml:space="preserve">
     <value>Debug</value>
   </data>
-  <data name="strShowTheseMessageTypes" xml:space="preserve">
-    <value>Show these message types</value>
-  </data>
   <data name="strLogFilePath" xml:space="preserve">
     <value>Log file path</value>
   </data>
@@ -1417,11 +1319,11 @@ Message:
   <data name="strLogging" xml:space="preserve">
     <value>Logging</value>
   </data>
-  <data name="strPopups" xml:space="preserve">
-    <value>Popups</value>
-  </data>
   <data name="strLogToAppDir" xml:space="preserve">
     <value>Use the default log location</value>
+  </data>
+  <data name="strLogFileCouldNotBeOpened" xml:space="preserve">
+    <value>The log file {0} could not be opened.</value>
   </data>
   <data name="strLogFileNotFound" xml:space="preserve">
     <value>There is no log file at {0} yet. One is written as soon as there is a message of a type you have chosen to log.</value>
@@ -1431,9 +1333,6 @@ Message:
   </data>
   <data name="Credentials" xml:space="preserve">
     <value>Credentials</value>
-  </data>
-  <data name="strOpenADifferentFile" xml:space="preserve">
-    <value>Open a different file</value>
   </data>
   <data name="ConfigurationCreateNew" xml:space="preserve">
     <value>Create a New Connection File</value>
@@ -1459,20 +1358,11 @@ Message:
   <data name="LoadBalanceInfoUseUtf8" xml:space="preserve">
     <value>Use UTF8 encoding for RDP "Load Balance Info" property</value>
   </data>
-  <data name="strLockToolbars" xml:space="preserve">
-    <value>Lock toolbar positions</value>
-  </data>
-  <data name="strAdvancedSecurityOptions" xml:space="preserve">
-    <value>AdvancedSecurityOptions</value>
-  </data>
   <data name="strOptionsPageTitle" xml:space="preserve">
     <value>mRemoteUG Options</value>
   </data>
   <data name="strLoadBalanceInfoUseUtf8" xml:space="preserve">
     <value>Use UTF8 encoding for RDP "Load Balance Info" property</value>
-  </data>
-  <data name="strCreateEmptyPanelOnStartUp" xml:space="preserve">
-    <value>Create an empty panel when mRemoteUG starts</value>
   </data>
   <data name="strDelete" xml:space="preserve">
     <value>Delete...</value>
@@ -1499,7 +1389,13 @@ Message:
     <value>{0} is a Chocolatey launcher that starts PuTTY in a separate window and exits, so PuTTY cannot be shown in a tab. Use the real putty.exe instead; running the launcher with --shimgen-noop prints where it is.</value>
   </data>
   <data name="strPuttyConfigureHint" xml:space="preserve">
-    <value>Set the path to PuTTY under Tools &gt; Options &gt; Advanced.</value>
+    <value>Set the path to PuTTY under Options &gt; Advanced in the "..." menu.</value>
+  </data>
+  <data name="strPuttyVersionTooOld" xml:space="preserve">
+    <value>{0} is {1}, and mRemoteUG needs {2} or later. Older builds can only take the SSH password on their command line, where other programs on this computer can read it. Update PuTTY.</value>
+  </data>
+  <data name="strPuttyBuildNotSupported" xml:space="preserve">
+    <value>{0} is {1}. mRemoteUG needs PuTTY {2} or later, or PuTTYNG {3} or later, which take the SSH password from a file instead of their command line, where other programs on this computer can read it. Update PuTTY, or set the path to a current PuTTY under Options &gt; Advanced in the "..." menu.</value>
   </data>
   <data name="strLabelPuttyExecutable" xml:space="preserve">
     <value>PuTTY executable:</value>
@@ -1509,5 +1405,233 @@ Message:
   </data>
   <data name="strPuttyPathDetected" xml:space="preserve">
     <value>Detected: {0}</value>
+  </data>
+  <data name="strAlreadyRunningHeading" xml:space="preserve">
+    <value>{0} is already running</value>
+  </data>
+  <data name="strArgumentsNotAppliedIntro" xml:space="preserve">
+    <value>These arguments were not applied:</value>
+  </data>
+  <data name="strArgumentsNotAppliedHint" xml:space="preserve">
+    <value>They take effect only when the program starts. To use them, close {0} and start it again with them.</value>
+  </data>
+  <data name="strPasswordStatusShortWarning" xml:space="preserve">
+    <value>Weak: under 15 characters. OK again to keep it.</value>
+  </data>
+  <data name="strMremoteUgXml29" xml:space="preserve">
+    <value>mRemoteUG XML (2.9 compatible)</value>
+  </data>
+  <data name="strUpgradeConnectionsFileMainInstruction" xml:space="preserve">
+    <value>Upgrade the connections file to format 3.0?</value>
+  </data>
+  <data name="strUpgradeConnectionsFileContent" xml:space="preserve">
+    <value>{0} is in format 2.9. Format 3.0 protects it better: a much stronger key derivation, and, with a password, every attribute encrypted, not only the passwords. Older versions of mRemoteUG cannot open a 3.0 file. Before upgrading, the 2.9 file is copied into the {1} folder next to it.</value>
+  </data>
+  <data name="strUpgradeConnectionsFileNow" xml:space="preserve">
+    <value>Upgrade now
+Copy the 2.9 file, then save this file in format 3.0.</value>
+  </data>
+  <data name="strUpgradeConnectionsFileLater" xml:space="preserve">
+    <value>Later
+Keep format 2.9 for now and ask again the next time this file is opened.</value>
+  </data>
+  <data name="strUpgradeConnectionsFileNever" xml:space="preserve">
+    <value>Never for this file
+Keep this file in format 2.9 and do not ask again.</value>
+  </data>
+  <data name="strConnectionsFileUpgraded" xml:space="preserve">
+    <value>The connections file was upgraded to format 3.0. The 2.9 file was copied to {0}.</value>
+  </data>
+  <data name="strConnectionsFileUpgradeFailed" xml:space="preserve">
+    <value>The connections file could not be upgraded to format 3.0. It stays in format 2.9.</value>
+  </data>
+  <data name="strConnectionFileObfuscatedWarning" xml:space="preserve">
+    <value>The connections file has no password, so it is only obfuscated: anyone with a copy of the file can read the passwords stored in it. To encrypt it, set a password in Options &gt; Security &gt; Key slots..., or on the root of the connection tree.</value>
+  </data>
+  <data name="strConnectionsFileGroup" xml:space="preserve">
+    <value>Connections file</value>
+  </data>
+  <data name="strConnectionFileFormatLabel" xml:space="preserve">
+    <value>Format of new files:</value>
+  </data>
+  <data name="strConnectionFileFormat30" xml:space="preserve">
+    <value>3.0 (recommended)</value>
+  </data>
+  <data name="strConnectionFileFormat29" xml:space="preserve">
+    <value>2.9 (compatible with older versions)</value>
+  </data>
+  <data name="strConnectionFileUpgradePolicyLabel" xml:space="preserve">
+    <value>Upgrade 2.9 files when opened:</value>
+  </data>
+  <data name="strConnectionFileUpgradePolicyAsk" xml:space="preserve">
+    <value>Ask</value>
+  </data>
+  <data name="strConnectionFileUpgradePolicyAutomatically" xml:space="preserve">
+    <value>Automatically</value>
+  </data>
+  <data name="strConnectionFileUpgradePolicyNever" xml:space="preserve">
+    <value>Never</value>
+  </data>
+  <data name="strConnectionFileKdfIterationsLabel" xml:space="preserve">
+    <value>Key derivation iterations (3.0):</value>
+  </data>
+  <data name="strConnectionFilePerValueEncryption" xml:space="preserve">
+    <value>Encrypt only the passwords, not the whole file (3.0)</value>
+  </data>
+  <data name="strConnectionFilePerValueWarning" xml:space="preserve">
+    <value>Only the passwords are encrypted. Host names, user names and every other attribute are stored in clear text, and nothing stops someone who can write the file from changing them.</value>
+  </data>
+  <data name="strFormat29Options" xml:space="preserve">
+    <value>Format 2.9 files</value>
+  </data>
+  <data name="strConnectionFileCertificateExpired" xml:space="preserve">
+    <value>The certificate "{0}" (thumbprint {1}) that opens the connections file expired on {2}. The file still opens with it. Add a current certificate under Options &gt; Security &gt; Key slots, then remove this one.</value>
+  </data>
+  <data name="strConnectionFileCertificateRevoked" xml:space="preserve">
+    <value>The certificate "{0}" (thumbprint {1}) that opens the connections file has been revoked. The file still opens with it. Add a current certificate under Options &gt; Security &gt; Key slots, then remove this one.</value>
+  </data>
+  <data name="strConnectionFileCertificatePasswordSlotsDropped" xml:space="preserve">
+    <value>The file password was removed, so the "certificate and password" key slots, which need it, were removed as well. Add those certificates again under Options &gt; Security &gt; Key slots if they should still open the file.</value>
+  </data>
+  <data name="strKeySlotsButton" xml:space="preserve">
+    <value>Key slots...</value>
+  </data>
+  <data name="strKeySlotsTitle" xml:space="preserve">
+    <value>Connections file key slots</value>
+  </data>
+  <data name="strKeySlotsIntro" xml:space="preserve">
+    <value>Each key slot opens the connections file on its own. The file is only as strong as its weakest slot. Certificate slots (RSA and ECC) are not safe against a future quantum computer; a "certificate and password" slot is, because of its password.</value>
+  </data>
+  <data name="strKeySlotsNoFile" xml:space="preserve">
+    <value>Key slots are available for a connections file in format 3.0. Open or upgrade one first.</value>
+  </data>
+  <data name="strKeySlotsColumnType" xml:space="preserve">
+    <value>Opens with</value>
+  </data>
+  <data name="strKeySlotsColumnCertificate" xml:space="preserve">
+    <value>Certificate</value>
+  </data>
+  <data name="strKeySlotsColumnThumbprint" xml:space="preserve">
+    <value>Thumbprint</value>
+  </data>
+  <data name="strKeySlotsColumnExpires" xml:space="preserve">
+    <value>Expires</value>
+  </data>
+  <data name="strKeySlotTypePassword" xml:space="preserve">
+    <value>Password</value>
+  </data>
+  <data name="strKeySlotTypeObfuscated" xml:space="preserve">
+    <value>Anyone (no password, only obfuscated)</value>
+  </data>
+  <data name="strKeySlotTypeCertificate" xml:space="preserve">
+    <value>Certificate</value>
+  </data>
+  <data name="strKeySlotTypeCertificatePassword" xml:space="preserve">
+    <value>Certificate and password</value>
+  </data>
+  <data name="strKeySlotsAdd" xml:space="preserve">
+    <value>Add certificate...</value>
+  </data>
+  <data name="strKeySlotsRemove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="strKeySlotsRemoveConfirm" xml:space="preserve">
+    <value>Remove this key slot? The file gets a new key, and a copy of the file saved before cannot be used to read what is saved from now on.</value>
+  </data>
+  <data name="strKeySlotsAddFailed" xml:space="preserve">
+    <value>The key slot could not be added: {0}</value>
+  </data>
+  <data name="strKeySlotsRemoveFailed" xml:space="preserve">
+    <value>The key slot could not be removed: {0}</value>
+  </data>
+  <data name="strKeySlotsSaveFailed" xml:space="preserve">
+    <value>The connections file could not be saved, so its key slots were not changed.</value>
+  </data>
+  <data name="strKeySlotsSetPassword" xml:space="preserve">
+    <value>Set password...</value>
+  </data>
+  <data name="strKeySlotsChangePassword" xml:space="preserve">
+    <value>Change password...</value>
+  </data>
+  <data name="strKeySlotsRemovePassword" xml:space="preserve">
+    <value>Remove password</value>
+  </data>
+  <data name="strKeySlotsPasswordNoteObfuscated" xml:space="preserve">
+    <value>Anyone with a copy of this file can open it. Set password... protects it with a password instead.</value>
+  </data>
+  <data name="strKeySlotsPasswordNoteNotKnown" xml:space="preserve">
+    <value>This file was opened with a certificate, so its password is not known here. Change password... sets a new password in place of the old one. To remove the password, open the file with it.</value>
+  </data>
+  <data name="strKeySlotsReplacePasswordConfirm" xml:space="preserve">
+    <value>This file was opened with a certificate, so its password is not known here. The new password replaces it: the old one no longer opens the file, and each certificate and password slot takes the new one. The file is saved at once. Continue?</value>
+  </data>
+  <data name="strKeySlotsRemovePasswordConfirm" xml:space="preserve">
+    <value>Remove the file password? The file gets a new key and is saved at once.</value>
+  </data>
+  <data name="strKeySlotsRemovePasswordDropsSlots" xml:space="preserve">
+    <value>{0} certificate and password slot(s) need the password and are removed with it.</value>
+  </data>
+  <data name="strKeySlotsRemovePasswordLeavesNothing" xml:space="preserve">
+    <value>Nothing else then protects the file: anyone with a copy of it can read it.</value>
+  </data>
+  <data name="strKeySlotsPasswordSaveFailed" xml:space="preserve">
+    <value>The connections file could not be saved, so the file on disk keeps its old password. The next save that succeeds writes the new one.</value>
+  </data>
+  <data name="strCertificatePickerTitle" xml:space="preserve">
+    <value>Choose a certificate</value>
+  </data>
+  <data name="strCertificatePickerIntro" xml:space="preserve">
+    <value>Certificates from your personal certificate store with a private key that can encrypt (RSA) or agree keys (ECC P-256, P-384). A smart card certificate is listed while the card is inserted. Windows asks for the card's PIN when the slot is added, to check that the key works, and every time the file is opened with it.</value>
+  </data>
+  <data name="strCertificatePickerWithPassword" xml:space="preserve">
+    <value>Also require the file password (safe against a future quantum computer)</value>
+  </data>
+  <data name="strCertificatePickerNone" xml:space="preserve">
+    <value>No suitable certificate was found in your personal certificate store.</value>
+  </data>
+  <data name="strCertificatePickerColumnIssuer" xml:space="preserve">
+    <value>Issued by</value>
+  </data>
+  <data name="strCertificatePickerColumnKey" xml:space="preserve">
+    <value>Key</value>
+  </data>
+  <data name="strUnreadableStartupFileHeading" xml:space="preserve">
+    <value>The startup connections file could not be opened</value>
+  </data>
+  <data name="strUnreadableStartupFileText" xml:space="preserve">
+    <value>{0}{1}{1}{2}{1}{1}Nothing has been written to the file.</value>
+  </data>
+  <data name="strUnreadableStartupFileTryAgain" xml:space="preserve">
+    <value>Try again</value>
+  </data>
+  <data name="strUnreadableStartupFileTryAgainNote" xml:space="preserve">
+    <value>Opens the same file again. For a smart card, insert the card first, then enter its PIN.</value>
+  </data>
+  <data name="strUnreadableStartupFileOpenAnother" xml:space="preserve">
+    <value>Open another file...</value>
+  </data>
+  <data name="strUnreadableStartupFileOpenAnotherNote" xml:space="preserve">
+    <value>The file you open becomes the startup file. To come back to this one, open it with Connection File &gt; Open Connection File in the "..." menu.</value>
+  </data>
+  <data name="strUnreadableStartupFileStartWithout" xml:space="preserve">
+    <value>Start without connections</value>
+  </data>
+  <data name="strUnreadableStartupFileStartWithoutNote" xml:space="preserve">
+    <value>Starts with an empty connection list that is not saved anywhere until you choose Save Connection File As. This file is left as it is, and the next start tries it again.</value>
+  </data>
+  <data name="strRunningWithoutConnectionsFile" xml:space="preserve">
+    <value>Nothing is being saved: the application started without connections because "{0}" could not be opened. Use Connection File &gt; Save Connection File As in the "..." menu to keep your changes in a new file; that file then becomes the startup file.</value>
+  </data>
+  <data name="strSaveRefusedUnreadableStartupFile" xml:space="preserve">
+    <value>"{0}" could not be opened when the application started, so it is not overwritten. Save to a different file.</value>
+  </data>
+  <data name="strMessageBoxRestInLog" xml:space="preserve">
+    <value>There is more. The log file has all of it.</value>
+  </data>
+  <data name="strCouldNotOpenConnection" xml:space="preserve">
+    <value>The connection "{0}" could not be opened.</value>
+  </data>
+  <data name="strSaveBeforeLeavingWithoutFile" xml:space="preserve">
+    <value>Your changes to the connections have not been saved: the application started without a connections file. Do you want to save them to a new file first?</value>
   </data>
 </root>

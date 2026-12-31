@@ -11,6 +11,8 @@ using mRemoteUG.Security;
 using mRemoteUG.Tools;
 using mRemoteUG.UI.Controls;
 using mRemoteUG.UI.Forms;
+using mRemoteUG.UI.Layout;
+using mRemoteUG.UI.Window;
 
 using MSTSCLib;
 
@@ -92,9 +94,9 @@ public class RdpProtocol : ProtocolBase
     /// The DPI this session is being viewed at, as last seen on the UI thread.
     /// </summary>
     /// <remarks>
-    /// <see cref="SetDisplayScale"/> needs a DPI, and one of its callers -
-    /// <see cref="TmrReconnectElapsed"/> - runs on a timer thread, where reading
-    /// <c>Control.DeviceDpi</c> would be touching the UI from the wrong thread. So the value
+    /// <see cref="SetDisplayScale"/> needs a DPI. Its caller on the reconnect path used to run on a
+    /// timer thread, where reading <c>Control.DeviceDpi</c> would have been touching the UI from
+    /// the wrong thread; it runs on the UI thread now (ADR-0054), and still reads this. The value
     /// is recorded where it is known for certain, on the UI thread: once when the control is
     /// set up, and again on every DPI change. Read rather than measured, which is the point.
     /// </remarks>
@@ -115,11 +117,13 @@ public class RdpProtocol : ProtocolBase
     {
         get
         {
-            return _rdpClient is { } client && client.AdvancedSettings2.SmartSizing;
+            MsRdpClient11NotSafeForScripting? client = _rdpClient;
+            return client is not null && client.AdvancedSettings2.SmartSizing;
         }
         private set
         {
-            if (_rdpClient is not { } client)
+            MsRdpClient11NotSafeForScripting? client = _rdpClient;
+            if (client is null)
             {
                 return;
             }
@@ -134,11 +138,13 @@ public class RdpProtocol : ProtocolBase
     {
         get
         {
-            return _rdpClient is { } client && client.FullScreen;
+            MsRdpClient11NotSafeForScripting? client = _rdpClient;
+            return client is not null && client.FullScreen;
         }
         private set
         {
-            if (_rdpClient is not { } client)
+            MsRdpClient11NotSafeForScripting? client = _rdpClient;
+            if (client is null)
             {
                 return;
             }
@@ -188,7 +194,14 @@ public class RdpProtocol : ProtocolBase
     #region Public Methods
     public override bool Initialize()
     {
-        base.Initialize();
+        // The base has logged why. Return before the ActiveX control exists: nothing created
+        // means nothing for the teardown to park (ADR-0005). Carrying on used to create the
+        // control with no parent and configure it for a session that had already failed.
+        if (!base.Initialize())
+        {
+            return false;
+        }
+
         try
         {
             if (!CreateNewestAvailableRdpControl())
@@ -228,7 +241,8 @@ public class RdpProtocol : ProtocolBase
                 {
                     Runtime.MessageCollector.AddMessage(MessageClass.WarningMsg,
                         $"The RDP control had no window handle after {creation.ElapsedMilliseconds} ms; " +
-                        "giving up rather than waiting indefinitely.");
+                        "giving up rather than waiting indefinitely.",
+                        OpenFailedBox, OpenFailedHeading);
                     AssignedControl.Dispose();
                     return false;
                 }
@@ -245,7 +259,8 @@ public class RdpProtocol : ProtocolBase
             }
             catch (System.Runtime.InteropServices.COMException ex)
             {
-                Runtime.MessageCollector.AddExceptionMessage(Language.strRdpControlCreationFailed, ex);
+                Runtime.MessageCollector.AddExceptionMessage(
+                    Language.strRdpControlCreationFailed, ex, OpenFailedBox, OpenFailedHeading);
                 AssignedControl.Dispose();
                 return false;
             }
@@ -274,7 +289,7 @@ public class RdpProtocol : ProtocolBase
             // with a silently wrong security level or no credentials.
 
             //not user changeable
-            rdpClient.AdvancedSettings2.GrabFocusOnConnect = true;
+            rdpClient.AdvancedSettings2.GrabFocusOnConnect = IsOnTheSelectedTab;
             rdpClient.AdvancedSettings3.EnableAutoReconnect = true;
             rdpClient.AdvancedSettings3.MaxReconnectAttempts = Settings.Default.RdpReconnectionCount;
             rdpClient.AdvancedSettings2.keepAliveInterval = 60000; //in milliseconds (10,000 = 10 seconds)
@@ -305,35 +320,87 @@ public class RdpProtocol : ProtocolBase
         }
         catch (Exception ex)
         {
-            Runtime.MessageCollector.AddExceptionMessage(Language.strRdpSetPropsFailed, ex);
+            Runtime.MessageCollector.AddExceptionMessage(
+                Language.strRdpSetPropsFailed, ex, OpenFailedBox, OpenFailedHeading);
             return false;
         }
     }
 
-    public override bool Connect()
+    /// <summary>
+    /// Whether the user has this Session in front. One that connects behind another Tab must not
+    /// take the keyboard from there. A Session that is on no Tab has nothing to take it from.
+    /// </summary>
+    private bool IsOnTheSelectedTab =>
+        InterfaceControl?.Parent is not ConnectionTabPage { Parent: SessionPages pages } tab
+        || pages.SelectedPage == tab;
+
+    /// <summary>
+    /// How a failure to open the Session is shown: in a box, unless its Tab has been closed, which
+    /// the wait for the control allows. The failure is then the user's own doing.
+    /// </summary>
+    private MessageBoxKind OpenFailedBox => CloseHasStarted ? MessageBoxKind.None : MessageBoxKind.UserAction;
+
+    private string? OpenFailedHeading =>
+        InterfaceControl is { } shown ? ConnectionInitiator.OpenFailedHeading(shown.Info) : null;
+
+    /// <summary>
+    /// Forgets what this object knew about the session it last had: whether its logon completed,
+    /// whether it refused display updates, and the layout it was last asked for.
+    /// </summary>
+    /// <remarks>
+    /// One <see cref="RdpProtocol"/> opens more than one session, and three paths start one:
+    /// <see cref="Connect"/>, the application's own reconnect, and mstscax's own. Only the first
+    /// comes through <see cref="Connect"/>, so this also runs where the other two begin - when the
+    /// session drops (<see cref="RDPEvent_OnDisconnected"/>) and when the control starts
+    /// reconnecting by itself (<see cref="RDPEvent_OnAutoReconnecting2"/>). Until #238 it ran only
+    /// in <see cref="Connect"/>, and a session that had logged on once counted as logged on
+    /// through every reconnect after it: a Tab closed during the next logon had that handshake
+    /// interrupted inline on the UI thread (ADR-0005), and a refusal latched by one session held
+    /// for the next.
+    /// <para>
+    /// <see cref="_sessionConnected"/> is not cleared here. <c>OnDisconnected</c> clears it itself,
+    /// and mstscax's own reconnect is not known to raise <c>OnConnected</c> again, so clearing it
+    /// when that reconnect starts could leave the logon after it with no display-scale pass.
+    /// </para>
+    /// </remarks>
+    private void ForgetTheLastSessionsState()
     {
+        if (_loginComplete || _sessionRefusedDisplayUpdates)
+        {
+            Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
+                $"RDP session [{SessionLabel}]: forgetting the last session's state (logon complete " +
+                $"{_loginComplete}, display updates refused {_sessionRefusedDisplayUpdates}, last asked " +
+                $"for {_lastRequestedSessionSize.Width}x{_lastRequestedSessionSize.Height}).");
+        }
+
         _loginComplete = false;
         // A new session may be a new server - a broker can redirect a reconnect elsewhere - so
         // re-probe the display-control channel rather than inherit the last session's answer.
         _sessionRefusedDisplayUpdates = false;
-        // Same object, same reason: one RdpProtocol opens more than one session. A session
-        // that comes up at the size the last one had matches this cache, and the skip reason
-        // is logged only on a transition, so a stale one silences the new session the first
-        // time it skips a resize.
-        //
-        // Note what does *not* come through here. TmrReconnectElapsed calls
-        // _rdpClient.Connect() directly, and mstscax's own EnableAutoReconnect never enters
-        // managed code at all, so neither automatic reconnect resets any of this - which is
-        // exactly why the display-scale passes below do not consult the cache.
+        // A session that comes up at the size the last one had would match this cache, and a
+        // resize to it would be dropped as already asked for.
         _lastRequestedSessionSize = Size.Empty;
         _lastRequestedSessionScale = (0, 0);
+    }
+
+    public override bool Connect()
+    {
+        // Neither reconnect comes through here - ours calls the control's Connect() straight
+        // (ReconnectTheSession), and mstscax's own runs inside the control - so the same reset
+        // is made where each of them starts as well: RDPEvent_OnDisconnected and
+        // RDPEvent_OnAutoReconnecting2 (#238).
+        ForgetTheLastSessionsState();
+        // The skip reason is logged only on a transition, so a stale one silences the new
+        // session the first time it skips a resize.
         _lastResizeSkipReason = null;
         _sessionConnected = false;
+        _disconnectAsked = false;
 
         // After the resets above, which hold whether or not there is a session to open: the
         // state they clear belongs to the last one. No client means Initialize did not create a
         // control, or the teardown has released it.
-        if (_rdpClient is not { } client)
+        MsRdpClient11NotSafeForScripting? client = _rdpClient;
+        if (client is null)
         {
             return false;
         }
@@ -348,7 +415,8 @@ public class RdpProtocol : ProtocolBase
         }
         catch (Exception ex)
         {
-            Runtime.MessageCollector.AddExceptionMessage(Language.strConnectionOpenFailed, ex);
+            Runtime.MessageCollector.AddExceptionMessage(
+                Language.strConnectionOpenFailed, ex, OpenFailedBox, OpenFailedHeading);
         }
 
         return false;
@@ -358,14 +426,38 @@ public class RdpProtocol : ProtocolBase
     {
         // _rdpClient is null once CleanupProtocolResources has run, i.e. the session is already
         // closing. Nothing to disconnect, and Close() would be a no-op anyway.
-        if (_rdpClient is not { } client)
+        MsRdpClient11NotSafeForScripting? client = _rdpClient;
+        if (client is null)
         {
             return;
         }
 
+        // The session has already dropped and its Tab shows why. There may be nothing left to
+        // disconnect, so no OnDisconnected would follow to close the Tab: close it here.
+        if (ActiveReconnectGroup is not null)
+        {
+            Close();
+            return;
+        }
+
+        // A session still logging on is not told to disconnect: mstscax would unwind the
+        // handshake on the calling thread, which is the UI thread, with no bound on how long it
+        // takes (ADR-0005). Disconnecting a folder used to do that to every session in it in turn
+        // (#240). Close it instead, as closing its Tab does: the teardown parks the control and
+        // disposes it once the session has settled and gone down.
+        if (!SessionHasSettled)
+        {
+            Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg,
+                $"RDP session [{SessionLabel}]: Disconnect during the logon (Connected=" +
+                $"{QueryConnectedState()}) - closing the Tab rather than interrupting the handshake.");
+            Close();
+            return;
+        }
+
+        _disconnectAsked = true;
         try
         {
-            client.Disconnect();
+            DisconnectTheClient(client);
         }
         catch (Exception ex)
         {
@@ -373,6 +465,19 @@ public class RdpProtocol : ProtocolBase
             Close();
         }
     }
+
+    /// <summary>
+    /// Whether <see cref="Disconnect"/> asked the current session to go down. Which reason the
+    /// control reports for that has not been measured, so the asking is remembered rather than
+    /// read back from the reason: the Tab closes either way (ADR-0064).
+    /// </summary>
+    private bool _disconnectAsked;
+
+    /// <summary>
+    /// The inline disconnect <see cref="Disconnect"/> asks of a settled session. Virtual so a test
+    /// can see whether it was made, without a session to disconnect.
+    /// </summary>
+    protected virtual void DisconnectTheClient(MsRdpClient11NotSafeForScripting client) => client.Disconnect();
 
     public void ToggleFullscreen()
     {
@@ -420,7 +525,7 @@ public class RdpProtocol : ProtocolBase
     /// </summary>
     /// <remarks>
     /// ResizeBegin and ResizeEnd come from the main window's modal move/resize loop, whereas
-    /// Resize comes from the connection panel. While a gesture is running the session is left
+    /// Resize comes from the session window. While a gesture is running the session is left
     /// alone and resized once at ResizeEnd, rather than on every frame of the drag.
     /// </remarks>
     private Size _controlBeginningSize;
@@ -481,7 +586,7 @@ public class RdpProtocol : ProtocolBase
         // session, and it is recorded once per session rather than repeatedly. Detail that can
         // repeat within a session belongs at Debug, which --verbose turns on for a run.
         Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg,
-            $"RDP control selection [{SessionLabel}]: {string.Join("; ", attempts)}", true);
+            $"RDP control selection [{SessionLabel}]: {string.Join("; ", attempts)}");
 
         placeholder.Dispose();
 
@@ -489,7 +594,8 @@ public class RdpProtocol : ProtocolBase
         {
             Runtime.MessageCollector.AddExceptionMessage(Language.strRdpControlCreationFailed,
                 new InvalidOperationException(
-                    "No RDP ActiveX control (v11 or v12) could be created: " + string.Join("; ", attempts)));
+                    "No RDP ActiveX control (v11 or v12) could be created: " + string.Join("; ", attempts)),
+                OpenFailedBox, OpenFailedHeading);
             return false;
         }
 
@@ -535,12 +641,12 @@ public class RdpProtocol : ProtocolBase
                 $"{AssignedInterfaceControl.Size.Height}, tab page {tabPage.Width}x{tabPage.Height}, " +
                 $"connection window {connectionWindow.Width}x{connectionWindow.Height}, screen " +
                 $"{screen.Width}x{screen.Height}; the session was last asked for " +
-                $"{_lastRequestedSessionSize.Width}x{_lastRequestedSessionSize.Height}.", true);
+                $"{_lastRequestedSessionSize.Width}x{_lastRequestedSessionSize.Height}.");
         }
         catch (Exception ex)
         {
             Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
-                $"Hosted control [{SessionLabel}]: could not describe its size ({ex.Message}).", true);
+                $"Hosted control [{SessionLabel}]: could not describe its size ({ex.Message}).");
         }
 
         FollowHostedControlSize(control);
@@ -586,13 +692,13 @@ public class RdpProtocol : ProtocolBase
             {
                 Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
                     $"Resize [{SessionLabel}]: following the hosted control at " +
-                    $"{control.Width}x{control.Height}.", true);
+                    $"{control.Width}x{control.Height}.");
                 ReconnectForResize();
             }
             catch (Exception ex)
             {
                 Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
-                    $"Resize [{SessionLabel}]: could not follow the hosted control ({ex.Message}).", true);
+                    $"Resize [{SessionLabel}]: could not follow the hosted control ({ex.Message}).");
             }
         });
     }
@@ -631,7 +737,7 @@ public class RdpProtocol : ProtocolBase
         // for the case anyone reads a normal log for.
         Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
             $"RDP client [{SessionLabel}]: control={control.GetType().Name}, mstscax={_rdpVersion}, " +
-            $"IMsRdpClient10=yes, optional=[{string.Join(", ", optional)}]", true);
+            $"IMsRdpClient10=yes, optional=[{string.Join(", ", optional)}]");
     }
 
     /// <summary>
@@ -684,7 +790,7 @@ public class RdpProtocol : ProtocolBase
 
         _lastResizeSkipReason = reason;
         Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
-            $"Resize [{SessionLabel}] skipped: {reason}", true);
+            $"Resize [{SessionLabel}] skipped: {reason}");
     }
 
     [SuppressMessage("Performance", "CA1863",
@@ -694,7 +800,9 @@ public class RdpProtocol : ProtocolBase
     {
         // _connectionInfo is set before _rdpClient and never cleared, so the second test only
         // tells the analyzer what is already true.
-        if (_rdpClient is not { } client || _connectionInfo is not { } connectionInfo)
+        MsRdpClient11NotSafeForScripting? client = _rdpClient;
+        ConnectionInfo? connectionInfo = _connectionInfo;
+        if (client is null || connectionInfo is null)
         {
             SkipResize("the RDP control has not been initialised yet");
             return;
@@ -706,7 +814,25 @@ public class RdpProtocol : ProtocolBase
             return;
         }
 
-        if (WhyTheSessionKeepsItsResolution(client) is { } reason)
+        // A session that is down has nothing to take a layout, and a refusal from its control
+        // would latch and fall back to a reconnect stacked on the one under way (#238). The
+        // logon after the reconnect sends the window's size anyway (#246).
+        if (!_sessionConnected)
+        {
+            SkipResize("the session is not connected (OnDisconnected since its logon)");
+            return;
+        }
+
+        // A minimised window is a passing state, not a size for the session: its control measures
+        // 0x0. Skipped, not reconnected (#243), and the restore finds the session as it was.
+        if (WindowIsMinimised())
+        {
+            SkipResize("the window is minimised");
+            return;
+        }
+
+        string? reason = WhyTheSessionKeepsItsResolution(client);
+        if (reason is not null)
         {
             SkipResize(reason);
             return;
@@ -719,6 +845,16 @@ public class RdpProtocol : ProtocolBase
             Size size = SizeOfTheWindow(client);
             int dpi = CurrentDpi();
             (uint, uint) scale = (RdpDisplayScale.DesktopScaleFactor(dpi), RdpDisplayScale.DeviceScaleFactor(dpi));
+
+            // A size the display-control channel cannot express is a layout passing through - a
+            // Tab squeezed by a splitter, a window shrinking - and a reconnect at it would drop the
+            // session for it (#243). Checked before the last request is touched, so the next valid
+            // size is compared with what the session really has; and before the latch below, so
+            // a session that resizes by reconnecting is not reconnected at it either.
+            if (!TryAcceptSessionSize(size, out _))
+            {
+                return;
+            }
 
             // Resize fires for every WM_SIZE, so only talk to the session when what it was last
             // asked for has actually changed. The scale is part of that: a window dragged to a
@@ -750,6 +886,10 @@ public class RdpProtocol : ProtocolBase
                         _lastRequestedSessionSize = Size.Empty;
                         _lastRequestedSessionScale = default;
                         return;
+
+                    case DisplayUpdate.OutOfRange:
+                        // Not reached, the size was checked above; never a reconnect either way.
+                        return;
                 }
             }
 
@@ -762,7 +902,7 @@ public class RdpProtocol : ProtocolBase
                     CultureInfo.CurrentCulture,
                     Language.ChangeConnectionResolutionError,
                     connectionInfo.Hostname),
-                ex, MessageClass.WarningMsg, false);
+                ex, MessageClass.WarningMsg);
         }
     }
 
@@ -812,14 +952,58 @@ public class RdpProtocol : ProtocolBase
     }
 
     /// <summary>
+    /// Whether the main window, or the window this session's control is on, is minimised.
+    /// </summary>
+    /// <remarks>
+    /// Both, because a connection window can float in a window of its own. Upstream's guard was
+    /// <c>Size.Empty</c>, removed in <c>bfb494a</c>; the size check in
+    /// <see cref="TryAcceptSessionSize"/> catches that case too, and this one says why in the log.
+    /// </remarks>
+    private bool WindowIsMinimised() =>
+        _frmMain.WindowState == FormWindowState.Minimized
+        || AssignedControl.TopLevelControl is Form { WindowState: FormWindowState.Minimized };
+
+    /// <summary>The out-of-range size last logged, or null when the last size was in range.</summary>
+    private Size? _lastOutOfRangeSize;
+
+    /// <summary>
+    /// Whether the display-control channel can express <paramref name="size"/>, and the size it
+    /// would be sent as.
+    /// </summary>
+    /// <remarks>
+    /// A size it cannot express is logged at Debug once, however many resizes repeat it, so a
+    /// splitter held under 200 px cannot flood the log.
+    /// </remarks>
+    private bool TryAcceptSessionSize(Size size, out Size accepted)
+    {
+        if (RdpDisplayScale.TryNormaliseSessionSize(size, out accepted))
+        {
+            _lastOutOfRangeSize = null;
+            return true;
+        }
+
+        if (_lastOutOfRangeSize != size)
+        {
+            _lastOutOfRangeSize = size;
+            Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
+                $"Resize [{SessionLabel}] skipped: {size.Width}x{size.Height} is outside the " +
+                $"{RdpDisplayScale.MinSessionDimension}-{RdpDisplayScale.MaxSessionDimension} " +
+                "the display-control channel accepts; not sent, and not reconnected.");
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Set once this session has refused <c>UpdateSessionDisplaySettings</c>.
     /// </summary>
     /// <remarks>
     /// That refusal is a fact about the session, not about one resize: the display-control
     /// virtual channel arrived in RDP 8.1, so a Server 2008 R2 or 2012 host refuses every
     /// call. Without the latch, a single drag throws a COM exception and writes a log line per
-    /// frame. Cleared in <see cref="Connect"/>, because <c>TmrReconnectElapsed</c> reuses this
-    /// same object and a Connection Broker can send the reconnect to a different host.
+    /// frame. Cleared with the rest of the per-session state in
+    /// <see cref="ForgetTheLastSessionsState"/>, whenever a session starts or drops, because a
+    /// Connection Broker can send the next session to a different host.
     /// <para>
     /// This deliberately does not go through <see cref="SkipResize"/>, which prefixes its
     /// lines "Resize [...] skipped": the resize is not skipped here, it falls through to
@@ -863,13 +1047,9 @@ public class RdpProtocol : ProtocolBase
     private DisplayUpdate UpdateSessionDisplay(
         MsRdpClient11NotSafeForScripting client, Size size, int dpi, bool latchRefusal)
     {
-        if (!RdpDisplayScale.TryNormaliseSessionSize(size, out Size accepted))
+        if (!TryAcceptSessionSize(size, out Size accepted))
         {
-            Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
-                $"Resize [{SessionLabel}]: {size.Width}x{size.Height} is outside the " +
-                $"{RdpDisplayScale.MinSessionDimension}-{RdpDisplayScale.MaxSessionDimension} " +
-                "the display-control channel accepts; falling back to a reconnect.", true);
-            return DisplayUpdate.Refused;
+            return DisplayUpdate.OutOfRange;
         }
 
         uint desktopScale = RdpDisplayScale.DesktopScaleFactor(dpi);
@@ -882,8 +1062,7 @@ public class RdpProtocol : ProtocolBase
 
             Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
                 $"Resize [{SessionLabel}]: asked the session for {accepted.Width}x{accepted.Height} " +
-                $"at {dpi} DPI (desktopScaleFactor {desktopScale}, deviceScaleFactor {deviceScale}).",
-                true);
+                $"at {dpi} DPI (desktopScaleFactor {desktopScale}, deviceScaleFactor {deviceScale}).");
             return DisplayUpdate.Applied;
         }
         catch (Exception ex) when (RdpDisplayScale.IsRefusalForNow(ex.HResult))
@@ -891,7 +1070,7 @@ public class RdpProtocol : ProtocolBase
             Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
                 $"Resize [{SessionLabel}]: the session refused UpdateSessionDisplaySettings for now " +
                 $"({ex.Message}); its display channel is not open yet. Not held against the session, " +
-                "and not retried by reconnecting.", true);
+                "and not retried by reconnecting.");
             return DisplayUpdate.RefusedForNow;
         }
         catch (Exception ex)
@@ -903,8 +1082,7 @@ public class RdpProtocol : ProtocolBase
                 "Server 2008 R2 or 2012; " +
                 (latchRefusal
                     ? "using reconnect-based resize for the rest of this session."
-                    : "not held against the session - this pass ran before it had a desktop."),
-                true);
+                    : "not held against the session - this pass ran before it had a desktop."));
             return DisplayUpdate.Refused;
         }
     }
@@ -949,8 +1127,15 @@ public class RdpProtocol : ProtocolBase
         /// </summary>
         RefusedForNow,
 
-        /// <summary>Refused for good, or a size the protocol cannot express.</summary>
-        Refused
+        /// <summary>Refused for good: a server with no display-control channel.</summary>
+        Refused,
+
+        /// <summary>
+        /// Not sent: a size outside the 200-8192 the channel accepts, such as a minimised window's
+        /// 0x0. Never answered with a reconnect, which would drop the session for a passing layout
+        /// (#243).
+        /// </summary>
+        OutOfRange
     }
 
     /// <summary>Which point in a session's life a display-scale pass is running at.</summary>
@@ -1010,7 +1195,8 @@ public class RdpProtocol : ProtocolBase
     /// </remarks>
     private void TryApplyDisplayScale(int dpi, DisplayScalePass pass)
     {
-        if (_rdpClient is not { } client || !_sessionConnected || _sessionRefusedDisplayUpdates)
+        MsRdpClient11NotSafeForScripting? client = _rdpClient;
+        if (client is null || !_sessionConnected || _sessionRefusedDisplayUpdates)
         {
             return;
         }
@@ -1040,7 +1226,7 @@ public class RdpProtocol : ProtocolBase
                 Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
                     $"Display scale [{SessionLabel}]: {pass} pass at {dpi} DPI skipped, the session " +
                     $"was already asked for {size.Width}x{size.Height} at this scale (the control " +
-                    $"reports {reported.Width}x{reported.Height}).", true);
+                    $"reports {reported.Width}x{reported.Height}).");
                 return;
             }
 
@@ -1049,8 +1235,7 @@ public class RdpProtocol : ProtocolBase
                 $"{size.Width}x{size.Height} (the control reports {reported.Width}x{reported.Height}; " +
                 (followsTheWindow ? $"the window is {current.Width}x{current.Height})."
                  : pass == DisplayScalePass.SessionCreated ? "the size it was created at, before logon)."
-                 : "its resolution does not follow the window)."),
-                true);
+                 : "its resolution does not follow the window)."));
 
             if (UpdateSessionDisplay(
                     client, size, dpi, latchRefusal: pass != DisplayScalePass.SessionCreated)
@@ -1067,8 +1252,7 @@ public class RdpProtocol : ProtocolBase
         catch (Exception ex)
         {
             Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
-                $"Resize [{SessionLabel}]: could not apply a display scale of {dpi} DPI ({ex.Message}).",
-                true);
+                $"Resize [{SessionLabel}]: could not apply a display scale of {dpi} DPI ({ex.Message}).");
         }
     }
 
@@ -1079,7 +1263,7 @@ public class RdpProtocol : ProtocolBase
     {
         base.NotifyDpiChanged(dpi);
 
-        // Remembered for TmrReconnectElapsed, which cannot read it for itself. This is the
+        // Remembered for the reconnect in FinishTheReconnectCheck. This is the
         // only reason a reconnect after the window has changed monitors comes up at the scale
         // it is actually being viewed at rather than the one the tab was opened on.
         _lastKnownDpi = dpi;
@@ -1130,7 +1314,7 @@ public class RdpProtocol : ProtocolBase
             Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg,
                 $"RDP display scale [{SessionLabel}]: this control answers no " +
                 $"IMsRdpExtendedSettings, so {asked} could not be declared before connecting; the " +
-                "session will be rescaled once it exists instead.", true);
+                "session will be rescaled once it exists instead.");
             return;
         }
 
@@ -1156,7 +1340,7 @@ public class RdpProtocol : ProtocolBase
             failures.Length == 0
                 ? $"RDP display scale [{SessionLabel}]: declared {asked} before connecting."
                 : $"RDP display scale [{SessionLabel}]: declaring {asked} before connecting failed " +
-                  $"({failures}); the session will be rescaled once it exists instead.", true);
+                  $"({failures}); the session will be rescaled once it exists instead.");
     }
 
     private void SetRdGateway(MsRdpClient11NotSafeForScripting client, ConnectionInfo connectionInfo)
@@ -1165,10 +1349,10 @@ public class RdpProtocol : ProtocolBase
         {
             if (client.TransportSettings.GatewayIsSupported == 0)
             {
-                Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg, Language.strRdpGatewayNotSupported, true);
+                Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg, Language.strRdpGatewayNotSupported);
                 return;
             }
-            Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg, Language.strRdpGatewayIsSupported, true);
+            Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg, Language.strRdpGatewayIsSupported);
 
             if (connectionInfo.RDGatewayUsageMethod != RDGatewayUsageMethod.Never)
             {
@@ -1188,11 +1372,7 @@ public class RdpProtocol : ProtocolBase
 
                         client.TransportSettings2.GatewayUsername = userName;
                         client.TransportSettings2.GatewayDomain = domain;
-                        client.TransportSettings2.GatewayPassword = GetPassword(
-                            (connectionInfo.Password ?? ""),
-                            userName,
-                            domain,
-                            connectionInfo.Hostname);
+                        client.TransportSettings2.GatewayPassword = GetPassword(connectionInfo.Password ?? "");
                     }
                     else if (connectionInfo.RDGatewayUseConnectionCredentials
                              == RDGatewayUseConnectionCredentials.SmartCard)
@@ -1206,11 +1386,7 @@ public class RdpProtocol : ProtocolBase
 
                         client.TransportSettings2.GatewayUsername = userName;
                         client.TransportSettings2.GatewayDomain = domain;
-                        client.TransportSettings2.GatewayPassword = GetPassword(
-                            connectionInfo.RDGatewayPassword,
-                            userName,
-                            domain,
-                            connectionInfo.Hostname);
+                        client.TransportSettings2.GatewayPassword = GetPassword(connectionInfo.RDGatewayPassword);
                         client.TransportSettings2.GatewayCredSharing = 0;
                     }
                 }
@@ -1235,10 +1411,6 @@ public class RdpProtocol : ProtocolBase
             {
                 value = true;
             }
-            else if ((Force & ConnectionInfo.Force.DontUseConsoleSession) == ConnectionInfo.Force.DontUseConsoleSession)
-            {
-                value = false;
-            }
             else
             {
                 value = connectionInfo.UseConsoleSession;
@@ -1246,8 +1418,7 @@ public class RdpProtocol : ProtocolBase
 
             Runtime.MessageCollector.AddMessage(
                 MessageClass.DebugMsg,
-                string.Format(CultureInfo.CurrentCulture, Language.strRdpSetConsoleSwitch, _rdpVersion),
-                true);
+                string.Format(CultureInfo.CurrentCulture, Language.strRdpSetConsoleSwitch, _rdpVersion));
             client.AdvancedSettings7.ConnectToAdministerServer = value;
         }
         catch (Exception ex)
@@ -1286,7 +1457,7 @@ public class RdpProtocol : ProtocolBase
         }
         return domain;
     }
-    internal static string GetPassword(string password, string userName, string domain, string host)
+    internal static string GetPassword(string password)
     {
         if (string.IsNullOrEmpty(password))
         {
@@ -1315,11 +1486,7 @@ public class RdpProtocol : ProtocolBase
 
             client.Domain = domain;
             client.UserName = userName;
-            client.AdvancedSettings2.ClearTextPassword = GetPassword(
-                (connectionInfo.Password ?? ""),
-                userName,
-                domain,
-                connectionInfo.Hostname);
+            client.AdvancedSettings2.ClearTextPassword = GetPassword(connectionInfo.Password ?? "");
 
         }
         catch (Exception ex)
@@ -1333,7 +1500,7 @@ public class RdpProtocol : ProtocolBase
     /// </summary>
     /// <remarks>
     /// This used to ask which monitor the *main window* was on, which is only the right answer
-    /// when there is one monitor. It is the connection panel that goes full screen, and it can
+    /// when there is one monitor. It is the session window that goes full screen, and it can
     /// be on another screen entirely. Per-monitor DPI makes the difference worse than a wrong
     /// pixel count: the two monitors can be at different scales, so the session would be told
     /// both the wrong size and the wrong scale.
@@ -1534,9 +1701,9 @@ public class RdpProtocol : ProtocolBase
         // parented into an InterfaceControl that is about to be disposed.
         HideTheConnectingOverlay("session closed");
 
-        if (_rdpClient is not { } client)
+        MsRdpClient11NotSafeForScripting? client = _rdpClient;
+        if (client is null)
         {
-            _leaveFullscreenEvent = null;
             return;
         }
 
@@ -1591,8 +1758,6 @@ public class RdpProtocol : ProtocolBase
 
         LogClose($"RDP client released (Connected was {connectedState}, now {QueryConnectedState()}) " +
                  $"at {stopwatch.ElapsedMilliseconds} ms");
-
-        _leaveFullscreenEvent = null;
 
         // Keep the client only when the control is about to be parked: the probe below has to
         // have something left to ask about the session. Otherwise the control is disposed in the
@@ -1658,6 +1823,12 @@ public class RdpProtocol : ProtocolBase
     /// sink advised - see <see cref="WatchForTheSessionToSettle"/> - rather than unadvising
     /// everything up front as it used to.
     /// </para>
+    /// <para>
+    /// "Login completed" is about the current session. It is forgotten when a session drops or
+    /// mstscax starts reconnecting it (#238), so the logon after either reconnect counts as a
+    /// handshake in flight again. A session that is down stays settled through
+    /// <c>Connected == 0</c>, which is what ADR-0005 measured for every disconnected session.
+    /// </para>
     /// </remarks>
     protected virtual bool SessionHasSettled => _sessionHasSettled || LoginHasCompleted || QueryConnectedState() == 0;
 
@@ -1673,6 +1844,89 @@ public class RdpProtocol : ProtocolBase
             Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
                 $"Couldn't disconnect the RDP client before close: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Tells the control to forget the passwords it was given, once its session is down (#342,
+    /// #344).
+    /// </summary>
+    /// <remarks>
+    /// The control keeps its own copy of the <c>ClearTextPassword</c> it is given, for as long as
+    /// it lives. Microsoft documents <c>IMsTscNonScriptable::ResetPassword</c> as working only
+    /// while the control is not connected, so it cannot be done at logon; and a disconnect is
+    /// not the end of the control, because the reconnect this application drives
+    /// (<c>TmrReconnectElapsed</c>) connects the same control again with the password it still
+    /// holds. So it is done here, in the release, which runs once per session: on the direct
+    /// path once the teardown has seen the session down, on the parked path once the probe has
+    /// (ADR-0005).
+    /// <para>
+    /// The parked path also reaches the release with the session still up: when the application
+    /// closes, or a parked session never goes down and is released anyway. Hence the test of
+    /// <c>Connected</c> here rather than trust in the caller. A session that is up is asked
+    /// nothing more - it is one more outgoing call on the UI thread into a live session, the kind
+    /// ADR-0005 keeps to a minimum - and its password goes when the control is released.
+    /// </para>
+    /// <para>
+    /// The RD Gateway password has no counterpart (#344): <c>GatewayPassword</c> is write-only,
+    /// the type library offers no reset for it, and whether <c>ResetPassword</c> clears it too is
+    /// not documented. So it is overwritten with an empty string, at the same point and under the
+    /// same guard. Whether that discards mstscax's earlier copy rather than merely replacing what
+    /// it would send cannot be seen from outside the control. Each of the two has its own
+    /// try/catch, so one failing does not skip the other.
+    /// </para>
+    /// </remarks>
+    private void ForgetThePasswordsIfTheSessionIsDown(MsRdpClient11NotSafeForScripting client)
+    {
+        short connected = QueryConnectedState();
+        if (connected != 0)
+        {
+            LogClose($"passwords not reset: the session still reports Connected={connected}");
+            return;
+        }
+
+        try
+        {
+            ClearTheGatewayPassword(client);
+            LogClose("RD Gateway password cleared on the RDP control");
+        }
+        catch (Exception ex)
+        {
+            // As below. The value written is empty and the message is the HRESULT's.
+            LogClose($"Couldn't clear the RD Gateway password: {ex.GetType().Name}: {ex.Message}");
+        }
+
+        try
+        {
+            ResetTheControlsPassword(client);
+            LogClose("password reset on the RDP control");
+        }
+        catch (Exception ex)
+        {
+            // The control may already be past answering. Nothing else depends on this, and the
+            // release has to go on regardless. The message is the HRESULT's, never the password.
+            LogClose($"Couldn't reset the RDP control's password: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Asks the control to forget the password it was given. Virtual so a test can see the call,
+    /// and make it throw, without a session.
+    /// </summary>
+    protected virtual void ResetTheControlsPassword(MsRdpClient11NotSafeForScripting client)
+    {
+        // A cast on an RCW is a QueryInterface. The coclass's managed interface list does not
+        // name IMsTscNonScriptable, but every mstscax control answers it.
+        ((IMsTscNonScriptable)client).ResetPassword();
+    }
+
+    /// <summary>
+    /// Overwrites the RD Gateway password the control was given with an empty one. Virtual for the
+    /// same reason as <see cref="ResetTheControlsPassword"/>.
+    /// </summary>
+    protected virtual void ClearTheGatewayPassword(MsRdpClient11NotSafeForScripting client)
+    {
+        // IMsRdpClientTransportSettings2: the interface SetRdGateway wrote the password through.
+        client.TransportSettings2.GatewayPassword = "";
     }
 
     private bool _sessionHasSettled;
@@ -1760,7 +2014,8 @@ public class RdpProtocol : ProtocolBase
     /// </remarks>
     private void ReleaseTheSessionsComReferences()
     {
-        if (_rdpClient is not { } client)
+        MsRdpClient11NotSafeForScripting? client = _rdpClient;
+        if (client is null)
         {
             return;
         }
@@ -1768,6 +2023,10 @@ public class RdpProtocol : ProtocolBase
         // Must come first: these sinks are advised on the client, and unadvising through a
         // released RCW would throw.
         StopWatchingForTheSessionToSettle();
+
+        // While the control is still whole: after the releases below it has no settings objects
+        // left to reach the password through.
+        ForgetThePasswordsIfTheSessionIsDown(client);
 
         // Fetching each one hands back the RCW that already exists for it, so nothing here adds a
         // reference that is not given back on the next line. A control that answers none of them -
@@ -2005,7 +2264,7 @@ public class RdpProtocol : ProtocolBase
 
         Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
             $"Connecting overlay [{SessionLabel}]: " +
-            (_connectingOverlay == null ? "not shown - the RDP control has no parent" : "shown"), true);
+            (_connectingOverlay == null ? "not shown - the RDP control has no parent" : "shown"));
     }
 
     /// <summary>
@@ -2024,7 +2283,7 @@ public class RdpProtocol : ProtocolBase
         }
 
         Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
-            $"Connecting overlay [{SessionLabel}]: removed ({reason})", true);
+            $"Connecting overlay [{SessionLabel}]: removed ({reason})");
 
         _connectingOverlay.Remove();
         _connectingOverlay = null;
@@ -2055,42 +2314,74 @@ public class RdpProtocol : ProtocolBase
     private void RDPEvent_OnIdleTimeoutNotification()
     {
         // Advised only by Connect, which needs a client, and so a connection, to exist.
-        if (_connectionInfo is not { } connectionInfo)
+        ConnectionInfo? connectionInfo = _connectionInfo;
+        if (connectionInfo is null)
         {
             return;
         }
 
         // As in RDPEvent_OnDisconnected: leave the OCX's event sink before tearing the control
-        // down. The message box matters too - pumping a modal loop from inside a COM callback
-        // is its own hazard.
-        PostToUiThread(() =>
+        // down, and queue the teardown for an idle turn rather than post it (#241). A posted close
+        // is dispatched inside whatever is pumping when it arrives - a Reconnect from a resize, a
+        // Disconnect from the tree, or the modal loop of an earlier session's alert below - and
+        // releasing a control there is what hangs the UI thread (ADR-0005). No pumping call
+        // raises an idle turn, and the queue runs one session per turn. The message box matters
+        // too - pumping a modal loop from inside a COM callback is its own hazard.
+        PostToUiThreadWhenIdle(() =>
         {
             Close(); //Simply close the RDP Session if the idle timeout has been triggered.
 
             string message = "The " + connectionInfo.Name + " session was disconnected due to inactivity";
-            Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg, message, true);
+            Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg, message);
 
             if (!_alertOnIdleDisconnect)
             {
                 return;
             }
 
-            // Deliberately a message box rather than a message through the collector, so the
-            // Pop-ups settings do not apply. The gate on this one is the per-connection
-            // RDPAlertIdleTimeout option just checked above - an alert the user asked for on
-            // this connection - whereas the Pop-ups group governs unsolicited messages, and
-            // Information pop-ups are off by default. Routing it there would silently disable
-            // a setting the user had deliberately turned on.
-            const string caption = "Session Disconnected";
-            MessageBox.Show(message, caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            // A message box of its own rather than a message through the collector: this is an
+            // alert the user asked for on this connection, with the RDPAlertIdleTimeout option
+            // just checked above, not the report of a failure.
+            // It comes after the close, and the close waits for an idle turn because of it: this
+            // box's modal loop dispatches whatever was posted meanwhile, and with several sessions
+            // timing out together that used to be their closes, each torn down inside this loop
+            // (#241). Queued for idle instead, they wait until the box is dismissed, as no idle
+            // turn comes while it is up, and then close one per turn.
+            ShowTheIdleTimeoutAlert(message);
         });
     }
 
+    /// <summary>
+    /// The modal alert for a session closed by its idle timeout. Virtual so a test can see when it
+    /// comes, and stand in for its modal loop, without blocking on a message box.
+    /// </summary>
+    protected virtual void ShowTheIdleTimeoutAlert(string message)
+    {
+        const string caption = "Session Disconnected";
+        MessageBox.Show(message, caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
 
+
+    [SuppressMessage("Performance", "CA1863",
+                     Justification = "The format is a localized resource read at run time; "
+                                     + "a cached CompositeFormat would freeze the UI language.")]
     private void RDPEvent_OnFatalError(int errorCode)
     {
         HideTheConnectingOverlay($"fatal error {errorCode}");
-        OnErrorOccured(this, Convert.ToString(errorCode, CultureInfo.InvariantCulture));
+        string code = Convert.ToString(errorCode, CultureInfo.InvariantCulture);
+        OnErrorOccured(this, code);
+        if (CloseHasStarted)
+        {
+            return;
+        }
+
+        // The Tab stays and says why. Nothing says what state a fatal error leaves the control in,
+        // so it is not connected again: no tick box and no checks, only the way to a new control,
+        // which is Reconnect on the Tab's menu (ADR-0064).
+        ShowTheReconnectGroup(
+            string.Format(CultureInfo.CurrentCulture, Language.strRdpFatalErrorReason,
+                          FatalErrors.GetError(code), code),
+            offersReconnect: false);
     }
 
     /// <summary>
@@ -2126,6 +2417,21 @@ public class RdpProtocol : ProtocolBase
     }
 
     /// <summary>
+    /// Whether someone ended the session on purpose: a disconnect or logoff asked for through the
+    /// API, or by the user (#240).
+    /// </summary>
+    /// <remarks>
+    /// A subset of <see cref="DescribeIntentionalDisconnect"/>. A shutdown or restart of the
+    /// server is deliberate too, but not by whoever sits here, and a reconnect once the server is
+    /// back is what the reconnect group is for, so it gets one.
+    /// </remarks>
+    private static bool IsDeliberateDisconnect(ExtendedDisconnectReasonCode extendedReason) =>
+        extendedReason is ExtendedDisconnectReasonCode.exDiscReasonAPIInitiatedDisconnect
+            or ExtendedDisconnectReasonCode.exDiscReasonAPIInitiatedLogoff
+            or ExtendedDisconnectReasonCode.exDiscReasonRpcInitiatedDisconnectByUser
+            or ExtendedDisconnectReasonCode.exDiscReasonLogoffByUser;
+
+    /// <summary>
     /// The control has lost the session and is reconnecting by itself.
     /// </summary>
     /// <remarks>
@@ -2140,7 +2446,12 @@ public class RdpProtocol : ProtocolBase
         Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg,
             $"RDP auto-reconnect [{SessionLabel}]: the session dropped (discReason={disconnectReason} " +
             $"(0x{disconnectReason:X})), network {(networkAvailable ? "available" : "not available")}; " +
-            $"attempt {attemptCount} of {maxAttemptCount}.", true);
+            $"attempt {attemptCount} of {maxAttemptCount}.");
+
+        // What follows is a new logon, and OnLoginComplete fires again after it, measured
+        // (ADR-0028, amendment of 2026-11-17). Until then the session is not settled, so a Tab
+        // closed now parks its control rather than interrupt the reconnect (ADR-0005, #238).
+        ForgetTheLastSessionsState();
     }
 
     /// <summary>
@@ -2157,68 +2468,140 @@ public class RdpProtocol : ProtocolBase
     private void RDPEvent_OnAutoReconnected()
     {
         Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg,
-            $"RDP auto-reconnect [{SessionLabel}]: reconnected.", true);
+            $"RDP auto-reconnect [{SessionLabel}]: reconnected.");
     }
 
     private void RDPEvent_OnDisconnected(int discReason)
     {
         // Advised only while there is a client: the teardown unadvises this sink before it lets
         // the client go.
-        if (_rdpClient is not { } client)
+        MsRdpClient11NotSafeForScripting? client = _rdpClient;
+        if (client is null)
         {
             return;
         }
 
         _sessionConnected = false;
-
-#pragma warning disable IDE1006 // The name mirrors the RDP client API's disconnect reason.
-        const int UI_ERR_NORMAL_DISCONNECT = 0xB08;
-#pragma warning restore IDE1006
+        bool asked = _disconnectAsked;
+        _disconnectAsked = false;
+        // Before anything below can start the next session: the application's own reconnect
+        // opens it on this same object without going through Connect() (#238). A session that is
+        // down still counts as settled - SessionHasSettled reads Connected == 0 for that - so
+        // closing the Tab now disposes the control as before.
+        ForgetTheLastSessionsState();
 
         // First, whatever follows. A session that never came up must not be left behind a
         // permanent "Connecting...", and the reconnect UI below is drawn where the overlay is.
         HideTheConnectingOverlay($"disconnected, discReason={discReason}");
 
         ExtendedDisconnectReasonCode extendedReason = ExtendedDisconnectReasonCode.exDiscReasonNoInfo;
-        try { extendedReason = client.ExtendedDisconnectReason; }
+        try { extendedReason = ReadExtendedDisconnectReason(client); }
         catch (Exception) { /* the OCX may already be unusable */ }
 
         // These two codes are the only way to tell a clean logoff from a real failure.
         Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg,
             $"RDP disconnect: discReason={discReason} (0x{discReason:X}), " +
-            $"ExtendedDisconnectReason={(int)extendedReason} ({extendedReason})", true);
+            $"ExtendedDisconnectReason={(int)extendedReason} ({extendedReason})");
 
+        string? reason = null;
         if (discReason != UI_ERR_NORMAL_DISCONNECT)
         {
-            string reason = DescribeIntentionalDisconnect(extendedReason)
-                         ?? client.GetErrorDescription((uint)discReason, (uint)extendedReason);
+            reason = DescribeTheDisconnect(client, discReason, extendedReason);
             OnDisconnected(this, discReason + "\r\n" + reason);
         }
 
-        if (Settings.Default.ReconnectOnDisconnect)
+        // A disconnect or logoff someone asked for closes the Tab (#240). Anything else keeps it,
+        // with the reason in it: a network drop, a server error, the server going down (ADR-0064).
+        if (asked || IsDeliberateDisconnect(extendedReason))
         {
-            // Through ReplaceReconnectGroup: a flapping server arrives here again and again, and
-            // the group being replaced owns a running animation timer.
-            // The local is the group ReplaceReconnectGroup has just made ActiveReconnectGroup.
-            var group = new ReconnectGroup();
-            ReplaceReconnectGroup(group);
-            group.CloseClicked += OnReconnectGroupCloseClicked;
-            Control control = AssignedControl;
-            group.Left = (int)((double)control.Width / 2 - (double)group.Width / 2);
-            group.Top = (int)((double)control.Height / 2 - (double)group.Height / 2);
-            group.Parent = control;
-            group.Show();
-            TmrReconnect.Enabled = true;
+            Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg,
+                $"RDP session [{SessionLabel}]: a deliberate disconnect ({extendedReason}) - closing the Tab.");
+            CloseWhenIdle();
+            return;
         }
-        else
+
+        if (ActiveReconnectGroup is { OffersReconnect: false })
         {
-            // We are inside the OCX's own event sink, and when a whole folder is disconnected at
-            // once every other session is in the same position. Queue the teardown for an idle
-            // turn so the sinks unwind first and the teardowns run one at a time - releasing a
-            // control while the others are still unwinding is what hangs the UI thread.
-            PostToUiThreadWhenIdle(Close);
+            // The disconnect that follows a fatal error. The Tab already says what went wrong,
+            // and this must not turn that into an offer to use the same control again.
+            return;
         }
+
+        if (IsNormalLocalDisconnect(discReason, extendedReason))
+        {
+            CloseWhenIdle();
+            return;
+        }
+
+        ShowTheReconnectGroup(reason ?? DescribeTheDisconnect(client, discReason, extendedReason));
+        ArmTheReconnectCheck(s_reconnectCheckNow);
     }
+
+    /// <summary>
+    /// Closes the Tab from inside the control's event sink.
+    /// </summary>
+    /// <remarks>
+    /// We are inside the OCX's own event sink, and when a whole folder is disconnected at once
+    /// every other session is in the same position. Queue the teardown for an idle turn so the
+    /// sinks unwind first and the teardowns run one at a time - releasing a control while the
+    /// others are still unwinding is what hangs the UI thread.
+    /// </remarks>
+    private void CloseWhenIdle() => PostToUiThreadWhenIdle(Close);
+
+#pragma warning disable IDE1006 // The name mirrors the RDP client API's disconnect reason.
+    private const int UI_ERR_NORMAL_DISCONNECT = 0xB08;
+#pragma warning restore IDE1006
+
+    /// <summary>
+    /// Whether the session was ended on this side without an error, and the server named no reason
+    /// of its own. Its Tab closes, as it always has with the former reconnect option off.
+    /// </summary>
+    /// <remarks>
+    /// 1 is documented as "Local disconnection. This is not an error code." A server that does name
+    /// a reason, a restart for one, is heard: that Tab stays.
+    /// </remarks>
+    private static bool IsNormalLocalDisconnect(int discReason, ExtendedDisconnectReasonCode extendedReason) =>
+        discReason is UI_ERR_NORMAL_DISCONNECT or 1
+        && extendedReason == ExtendedDisconnectReasonCode.exDiscReasonNoInfo;
+
+    /// <summary>
+    /// Why the session ended, in words, and never empty: the Tab has nothing else to show.
+    /// </summary>
+    [SuppressMessage("Performance", "CA1863",
+                     Justification = "The format is a localized resource read at run time; "
+                                     + "a cached CompositeFormat would freeze the UI language.")]
+    private string DescribeTheDisconnect(
+        MsRdpClient11NotSafeForScripting client, int discReason, ExtendedDisconnectReasonCode extendedReason)
+    {
+        string? reason = DescribeIntentionalDisconnect(extendedReason);
+        if (reason is null)
+        {
+            try { reason = ReadErrorDescription(client, discReason, extendedReason); }
+            catch (Exception ex)
+            {
+                Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
+                    $"Couldn't read the RDP error description: {ex.Message}");
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(reason)
+            ? string.Format(CultureInfo.CurrentCulture, Language.strRdpDisconnectReasonUnknown, discReason)
+            : reason.Trim();
+    }
+
+    /// <summary>
+    /// The control's own words for a disconnect. Virtual so a test can give one, or make it throw.
+    /// </summary>
+    protected virtual string? ReadErrorDescription(
+        MsRdpClient11NotSafeForScripting client, int discReason, ExtendedDisconnectReasonCode extendedReason) =>
+        client.GetErrorDescription((uint)discReason, (uint)extendedReason);
+
+    /// <summary>
+    /// Why the session ended, as the server gave it. Virtual so a test can give a reason that only
+    /// a live session reports.
+    /// </summary>
+    protected virtual ExtendedDisconnectReasonCode ReadExtendedDisconnectReason(
+        MsRdpClient11NotSafeForScripting client) => client.ExtendedDisconnectReason;
 
     private void RDPEvent_OnConnecting()
     {
@@ -2264,23 +2647,6 @@ public class RdpProtocol : ProtocolBase
     private void RDPEvent_OnLeaveFullscreenMode()
     {
         Fullscreen = false;
-        _leaveFullscreenEvent?.Invoke(this, new EventArgs());
-    }
-    #endregion
-
-    #region Public Events & Handlers
-    private EventHandler? _leaveFullscreenEvent;
-
-    public event EventHandler LeaveFullscreen
-    {
-        add
-        {
-            _leaveFullscreenEvent = (EventHandler?)Delegate.Combine(_leaveFullscreenEvent, value);
-        }
-        remove
-        {
-            _leaveFullscreenEvent = (EventHandler?)Delegate.Remove(_leaveFullscreenEvent, value);
-        }
     }
     #endregion
 
@@ -2328,11 +2694,7 @@ public class RdpProtocol : ProtocolBase
     private enum RDPPerformanceFlags
     {
         [Description("strRDPDisableWallpaper")] DisableWallpaper = 0x1,
-        //			[Description("strRDPDisableFullWindowdrag")]DisableFullWindowDrag = 0x2,
-        //			[Description("strRDPDisableMenuAnimations")]DisableMenuAnimations = 0x4,
         [Description("strRDPDisableThemes")] DisableThemes = 0x8,
-        //			[Description("strRDPDisableCursorShadow")]DisableCursorShadow = 0x20,
-        //			[Description("strRDPDisableCursorblinking")]DisableCursorBlinking = 0x40,
         [Description("strRDPEnableFontSmoothing")] EnableFontSmoothing = 0x80,
         [Description("strRDPEnableDesktopComposition")] EnableDesktopComposition = 0x100
     }
@@ -2467,54 +2829,244 @@ public class RdpProtocol : ProtocolBase
     #endregion
 
     #region Reconnect Stuff
+    /// <summary>
+    /// True while <see cref="FinishTheReconnectCheck"/> is opening the session again. UI thread
+    /// only.
+    /// </summary>
+    /// <remarks>
+    /// The guard that makes the reconnect single-shot is that the group is taken down and the
+    /// timer is not re-armed before the connect, so no later check can get this far until the
+    /// next disconnect puts a group up again. This flag covers what that cannot: a check posted
+    /// to the UI thread that is dispatched while the connect is still running, inside a call
+    /// that pumps messages.
+    /// </remarks>
+    private bool _reconnectUnderWay;
+
+    /// <summary>A check without delay. A timer takes no interval of zero.</summary>
+    private static readonly TimeSpan s_reconnectCheckNow = TimeSpan.FromMilliseconds(1);
+
+    /// <summary>Between two checks while "Reconnect when ready" is ticked.</summary>
+    private static readonly TimeSpan s_reconnectCheckWaiting = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Between two checks while it is not. They only keep the status current, and a dropped Tab may
+    /// stay open for days (ADR-0064).
+    /// </summary>
+    private static readonly TimeSpan s_reconnectCheckIdle = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// 1 from the start of a check on the timer thread until the UI thread takes up its result. The
+    /// tick box can start the timer while a check is running; this keeps that from being a second one.
+    /// </summary>
+    private int _reconnectCheckUnderWay;
+
+    /// <summary>
+    /// One check of the reconnect timer, on a thread-pool thread: whether the server answers.
+    /// Everything else is posted to the UI thread (ADR-0054).
+    /// </summary>
+    /// <remarks>
+    /// The timer is single-shot, and after a check only <see cref="FinishTheReconnectCheck"/>
+    /// re-arms it. The tick box can start it too, so a tick that finds a check still under way
+    /// does nothing: there is one check at a time, nothing piles up behind a busy UI thread, and
+    /// the check under way re-arms the timer when the UI thread has dealt with it.
+    /// </remarks>
+    public void TmrReconnectElapsed(object? sender, System.Timers.ElapsedEventArgs e)
+    {
+        // A null test, not a use: the client is touched only on the UI thread.
+        ConnectionInfo? connectionInfo = _connectionInfo;
+        if (CloseHasStarted || _rdpClient is null || connectionInfo is null)
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _reconnectCheckUnderWay, 1) != 0)
+        {
+            return;
+        }
+
+        bool serverReady;
+        try
+        {
+            serverReady = IsServerReachable(connectionInfo.Hostname, connectionInfo.Port);
+        }
+        catch (Exception ex)
+        {
+            Runtime.MessageCollector.AddExceptionMessage(
+                $"RDP reconnect [{SessionLabel}]: the check of the server's port failed.", ex,
+                MessageClass.DebugMsg);
+            serverReady = false;
+        }
+
+        // BeginInvoke, never Invoke: the timer thread must not wait for the UI thread.
+        PostToUiThread(() => FinishTheReconnectCheck(serverReady));
+    }
+
+    /// <summary>
+    /// The UI thread's half of a reconnect check: shows the server's status, and connects if the
+    /// server answers and "Reconnect when ready" is ticked - once, and never on a session that is
+    /// being torn down (#214).
+    /// </summary>
     [SuppressMessage("Performance", "CA1863",
                      Justification = "The format is a localized resource read at run time; "
                                      + "a cached CompositeFormat would freeze the UI language.")]
-    public void TmrReconnectElapsed(object? sender, System.Timers.ElapsedEventArgs e)
+    private void FinishTheReconnectCheck(bool serverReady)
     {
-        // _connectionInfo is set before _rdpClient and never cleared, so the second test only
-        // tells the analyzer what is already true.
-        if (_rdpClient is not { } client || _connectionInfo is not { } connectionInfo)
+        // Here rather than at the end: whatever the rest does, this check is over.
+        Volatile.Write(ref _reconnectCheckUnderWay, 0);
+
+        if (!IsOnUiThread)
+        {
+            // The post found no live window to marshal through and ran here instead. Connecting
+            // an STA control from this thread is the thing this method exists to avoid.
+            Runtime.MessageCollector.AddMessage(MessageClass.WarningMsg,
+                $"RDP reconnect [{SessionLabel}]: the check could not reach the UI thread; " +
+                "no reconnect.");
+            return;
+        }
+
+        // The tab may have been closed while this waited in the queue. Its teardown has then
+        // taken the group down and stopped the timer, and the client may already be released.
+        MsRdpClient11NotSafeForScripting? client = _rdpClient;
+        ConnectionInfo? connectionInfo = _connectionInfo;
+        if (CloseHasStarted || client is null || connectionInfo is null)
+        {
+            return;
+        }
+
+        // No group: the session reconnected, or the check is a stale one. Nothing to show, and
+        // the timer stays off until the next disconnect.
+        ReconnectGroup? group = ActiveReconnectGroup;
+        if (group is null || group.IsDisposed || !group.OffersReconnect || _reconnectUnderWay)
+        {
+            return;
+        }
+
+        group.ServerReady = serverReady;
+        if (!serverReady || !group.ReconnectWhenReady)
+        {
+            ArmTheReconnectCheck(group.ReconnectWhenReady ? s_reconnectCheckWaiting : s_reconnectCheckIdle);
+            return;
+        }
+
+        _reconnectUnderWay = true;
+        try
+        {
+            // Out of ActiveReconnectGroup as well as off the screen, so no later check finds it.
+            ReplaceReconnectGroup(null);
+            Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg,
+                $"RDP reconnect [{SessionLabel}]: the server answers on port {connectionInfo.Port}; " +
+                "reconnecting.");
+            ReconnectTheSession(client);
+        }
+        catch (Exception ex)
+        {
+            string failure = string.Format(
+                CultureInfo.CurrentCulture, Language.AutomaticReconnectError, connectionInfo.Hostname);
+            // For the log: the group below says it on the Tab (ADR-0064).
+            Runtime.MessageCollector.AddExceptionMessage(failure, ex, MessageClass.WarningMsg);
+
+            // Back to waiting, but unticked: a connect that fails the same way every time must
+            // not be repeated every two seconds by itself (ADR-0028, amendment of 2026-11-17).
+            // The checks carry on, so the status stays current and one click tries again. A fatal
+            // error raised during the connect has put its own group up, and that one stays.
+            if (!CloseHasStarted && ActiveReconnectGroup is null)
+            {
+                ShowTheReconnectGroup(failure + Environment.NewLine + ex.Message);
+                ArmTheReconnectCheck(s_reconnectCheckNow);
+            }
+        }
+        finally
+        {
+            _reconnectUnderWay = false;
+        }
+    }
+
+    /// <summary>
+    /// Puts a reconnect group with <paramref name="reason"/> in the middle of the session's Tab,
+    /// with "Reconnect when ready" unticked, in place of any group already up.
+    /// </summary>
+    /// <remarks>
+    /// In front of the hosted control rather than inside it, like <see cref="ConnectingOverlay"/>
+    /// and for its reason: a managed child of an AxHost is at the mercy of what the control does to
+    /// its own window, and after a fatal error nobody knows what that is. It selects neither
+    /// the Tab nor anything in it, so the keyboard stays where it is.
+    /// </remarks>
+    private void ShowTheReconnectGroup(string reason, bool offersReconnect = true)
+    {
+        // Through ReplaceReconnectGroup: a flapping server arrives here again and again, and the
+        // group being replaced owns a running animation timer.
+        var group = new ReconnectGroup { Reason = reason, OffersReconnect = offersReconnect };
+        ReplaceReconnectGroup(group);
+        group.CloseClicked += OnReconnectGroupCloseClicked;
+        group.ReconnectWhenReadyChanged += OnReconnectWhenReadyChanged;
+        AssignedInterfaceControl.Controls.Add(group);
+        group.BringToFront();
+    }
+
+    /// <summary>
+    /// Ticking the box checks at once, so a server already back is not kept waiting; unticking it
+    /// goes back to the slow interval.
+    /// </summary>
+    private void OnReconnectWhenReadyChanged(object? sender, EventArgs e)
+    {
+        // A check under way reads the box when it is done, and picks the interval by it.
+        if (sender is not ReconnectGroup { OffersReconnect: true } group
+            || !ReferenceEquals(group, ActiveReconnectGroup)
+            || Volatile.Read(ref _reconnectCheckUnderWay) != 0)
+        {
+            return;
+        }
+
+        ArmTheReconnectCheck(group.ReconnectWhenReady ? s_reconnectCheckNow : s_reconnectCheckIdle);
+    }
+
+    /// <summary>
+    /// Starts the single-shot timer for the next check, unless the session is being torn down. UI
+    /// thread only, as the teardown is.
+    /// </summary>
+    private void ArmTheReconnectCheck(TimeSpan delay)
+    {
+        if (CloseHasStarted)
         {
             return;
         }
 
         try
         {
-            bool srvReady = IsPortOpen(connectionInfo.Hostname, connectionInfo.Port);
-
-            // A tick already in flight when the teardown took the group down used to fail on
-            // this line, into the catch below; it still does, with a message.
-            ReconnectGroup group = ActiveReconnectGroup
-                ?? throw new InvalidOperationException("No reconnect group is up.");
-            group.ServerReady = srvReady;
-
-            if (group.ReconnectWhenReady && srvReady)
-            {
-                TmrReconnect.Enabled = false;
-                group.DisposeReconnectGroup();
-
-                // The scale has to be declared again, because this does not go through
-                // Initialize. Without it the new session is created at whatever scale the tab
-                // was opened on, which is stale the moment the window has been moved to a
-                // monitor of a different one - and correcting it afterwards is the thing
-                // ADR-0028 records does not reliably work.
-                //
-                // Deliberately on this thread rather than posted to the UI one: it is a
-                // property write on the same OCX that the Connect below is called on, from the
-                // same place, so it is marshalled the same way and introduces no cross-thread
-                // behaviour that was not already here. The DPI comes from _lastKnownDpi for
-                // that reason - this runs on a timer thread and must not read Control.
-                SetDisplayScale(client);
-                client.Connect();
-            }
+            StartTheReconnectTimer(delay);
         }
-        catch (Exception ex)
+        catch (ObjectDisposedException)
         {
-            Runtime.MessageCollector.AddExceptionMessage(
-                string.Format(CultureInfo.CurrentCulture, Language.AutomaticReconnectError, connectionInfo.Hostname),
-                ex, MessageClass.WarningMsg, false);
+            // The teardown disposed the timer in between: there is nothing left to check for.
         }
+    }
+
+    /// <summary>
+    /// Starts the timer afresh, dropping a wait already running. Virtual so a test can see the
+    /// delay, and make the ticks itself.
+    /// </summary>
+    protected virtual void StartTheReconnectTimer(TimeSpan delay)
+    {
+        TmrReconnect.Stop();
+        TmrReconnect.Interval = delay.TotalMilliseconds;
+        TmrReconnect.Start();
+    }
+
+    /// <summary>
+    /// Whether the server answers on its RDP port. Virtual so a test can stand in for a server.
+    /// </summary>
+    protected virtual bool IsServerReachable(string hostname, int port) => IsPortOpen(hostname, port);
+
+    /// <summary>
+    /// Opens a new session on the same control: declares the display scale again, because this
+    /// does not go through <see cref="Initialize"/> (ADR-0028), then connects. Virtual so a test
+    /// can count the connects, or make one throw.
+    /// </summary>
+    protected virtual void ReconnectTheSession(MsRdpClient11NotSafeForScripting client)
+    {
+        SetDisplayScale(client);
+        client.AdvancedSettings2.GrabFocusOnConnect = IsOnTheSelectedTab;
+        client.Connect();
     }
 
     private static bool IsPortOpen(string hostname, int port)

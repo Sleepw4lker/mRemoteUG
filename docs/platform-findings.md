@@ -106,7 +106,7 @@ a panel from `child.Bottom`/`child.Right` instead. This is what broke the messag
 
 **An embedded tool window must not position its children with anchors.** A tool window is laid out
 as a `Form`, against its own font-scaled client size, and is then stretched into a host panel whose
-width is a *DPI*-scaled number (`MainLayout`, `MainLayoutSettings.RescaleWidth`). Those two factors
+width is a *DPI*-scaled number (the split panels of `TreeTabPage`). Those two factors
 are the anisotropy above, so a distance to an edge cached during the first layout does not reach it
 after the second, and what is left over is a blank band. The connection tree carried one, along
 with a hard-coded `Top` that put its toolbar over the tree as soon as the toolbar grew: measured at
@@ -218,7 +218,8 @@ Every one of these is silent, and each was measured:
   beside it followed the strip to 32 × 32. There is never a reason to opt out - with artwork now
   picked at the exact size, `SizeToFit` into an equal rectangle is an identity transform, so
   leaving it on costs nothing and opting out still breaks the item.
-  `DpiScalingTests.NoToolStripItemOptsOutOfGlyphScaling` guards it.
+  The test that guarded it went with that bar
+  ([ADR-0062](adr/0062-remove-the-quick-connect-toolbar.md)), so nothing does now.
 - **`ToolStrip.ImageScalingSize` does not change any item's `Image`.** It says what rectangle to
   draw into, and the framework stretches whatever is there to fit. So a strip can report a
   perfectly correct `ImageScalingSize` of 32 while every glyph on it is a 16 pixel bitmap being
@@ -296,10 +297,10 @@ Every one of these is silent, and each was measured:
 
 ### Nested submenu padding — known, open, deliberately left
 
-After a 200% → 100% round trip, a *second*-level drop-down (View ▸ Jump To) keeps its 200%
-geometry — `Padding.Left` 49 and row height 38 instead of 33 and 22 — while its font (9pt) and
-`ImageScalingSize` (16) are correct. First-level drop-downs are fine. Cosmetic, and left alone
-on purpose.
+After a 200% → 100% round trip, a *second*-level drop-down (measured on View ▸ Jump To, since
+removed; Connection File in the "..." menu is one too) keeps its 200% geometry — `Padding.Left`
+49 and row height 38 instead of 33 and 22 — while its font (9pt) and `ImageScalingSize` (16) are
+correct. First-level drop-downs are fine. Cosmetic, and left alone on purpose.
 
 **Do not "fix" it by assigning to nested drop-downs. That was tried and made it much worse.**
 Walking `DropDownsOf(strip)` and setting `ImageScalingSize`/`Font` then `PerformLayout()` on each
@@ -321,7 +322,16 @@ drop-down window where the real application caches it: **this cannot be reproduc
 hardware.** The `ImageScalingSize`-propagates comment in `DpiScaling.ApplyImageScaling` is
 hard-won, not an assumption.
 
+Since #503 File, View, Tools and Help are submenus of the "..." button, so they are nested as well,
+and the defect probably reaches all four of them now. That has not been looked at: it needs two
+monitors with different scaling.
+
 ### A ToolStrip-hosted ComboBox recreates its window on a font change
+
+The box measured here was on the Quick Connect toolbar, which is gone
+([ADR-0062](adr/0062-remove-the-quick-connect-toolbar.md)), and the `--selftest` check that drove a
+DPI change at it went with it. No strip in the application hosts a combo box now. The findings hold
+for the next one that does.
 
 Measured, and it crashed the application: moving the main window from a 200% monitor to a 300% one
 died with `Win32Exception (1400)` - `ERROR_INVALID_WINDOW_HANDLE` - inside
@@ -357,8 +367,8 @@ spend itself on them:
 
 **In .NET 10 there is no `Control._deviceDpi` field.** The cached DPI that
 `WmDpiChangedBeforeParent` compares against is behind the internal `DeviceDpiInternal` property,
-which is settable - that is how the selftest check creates the inequality a monitor move would,
-since a window that has not moved makes `GetDpiForWindow` answer the current DPI and WinForms take
+which is settable - that is how the selftest check on a hosted RDP control creates the inequality a
+monitor move would, since a window that has not moved makes `GetDpiForWindow` answer the current DPI and WinForms take
 its "nothing changed" early return.
 
 ### RDP display scale
@@ -493,16 +503,18 @@ made the anchored tab control larger than its window. The real monitor move adds
 leave out. Docking removes the anchors any such scaling acts on, so the fix does not depend on
 knowing what that is; the next dock with `--verbose` is the proof.
 
+Since ADR-0063 the tab control is gone; `SessionPages` holds the pages and is docked to fill as well.
+
 What guards it, and how far:
 
-- `ConnectionWindowFontScalingTests` asserts the session panel *equals* its tab page and the tab
-  control fills the window, after a font change in both directions.
+- `ConnectionWindowFontScalingTests` asserts the session panel *equals* its tab page and
+  `SessionPages` fills the window, after a font change in both directions.
 - The self-test check asserts every link from the main window down as an equality: the connection
-  window fills its document page, the tab control the connection window, the session panel its tab
+  window fills the session area, `SessionPages` the connection window, the session panel its tab
   page, the RDP control the session panel, and the RDP control's own window matches the size it
   reports. It also asserts that the main window took the suggested rectangle, so that each of its
   two scenarios ("window grows", "window keeps its size") ran as labelled, and it runs the main
-  window's posted DPI follow-up, which re-measures the tab strip. Each assertion failed against a
+  window's posted DPI follow-up. Each assertion failed against a
   deliberately broken build: the session panel anchored again, the tab control anchored again, and
   the main window started larger than the screen.
 - Neither connects, so neither reaches the session resize itself; the check says so in its report.
@@ -790,6 +802,89 @@ during a self-test run**: a posted callback only arrives if the probe calls `App
 itself. The self-test's `PuTTY session watcher` check reports the burst's run count and peak
 concurrency, and fails if a burst ever raises on more than one thread.
 
+### `-pwfile`: when PuTTY reads the password file
+
+**PuTTY reads `-pwfile` while it processes its command line, before it creates any window.**
+Measured with stock PuTTY 0.85 against `127.0.0.1` port 1, where nothing listens (#291):
+
+- With a file that does not exist, PuTTY shows a "PuTTY Command Line Error" box saying
+  `unable to open password file '<path>'`, and no terminal window is ever created.
+- With an existing file, readable by the current user only, deleted the moment
+  `Process.MainWindowHandle` turned non-zero, PuTTY went on to the connection (here "Network
+  error: Connection refused") and did not complain about the file.
+- `Win32_Process.CommandLine` showed `-pwfile` and the path, and not the file's content.
+
+So `PuttyBase.Connect` deletes the file once it has the window handle. What the probe does not
+show is a logon: nothing on this machine speaks SSH. The format is from the source, not
+measured: cmdline.c opens the file with `f_open(fn, "r", false)` and takes
+`chomp(fgetline(fp))`, the first line without its line ending and with no character-set
+conversion (PuTTYNG's v0.78 tag; PuTTY's own manual, section 3.11.3.8, says "the first line of
+text in that file"). mRemoteUG writes it as UTF-8 without a byte order mark.
+
+**There is no command-line fallback.** `-pwfile` arrived in PuTTY 0.77, and PuTTYNG has it from
+its v0.78 tag. `PuttyPathProvider.GetUnusableReason` refuses anything below those, any build
+whose version cannot be read, and KiTTY, Xming's PuTTY or an unrecognised executable, for every
+connection and before anything is started. The version is the numeric file version: PuTTY 0.85
+carries 0, 85, 0, 0, while its FileVersion string reads "Release 0.85 (with embedded help)".
+
+### How PuTTY splits its command line
+
+**PuTTY 0.85 receives what `ProcessStartInfo.ArgumentList` quotes, one value per item.** Measured
+(#313) by starting stock PuTTY 0.85 from .NET through `ArgumentList`, against a loopback listener,
+with a saved session `probe313 say "hi" x\`, a user name `dom\u s"e"r ü\` and a `-pwfile` path
+with spaces and an `é` in it:
+
+- The process's command line, read back and split with `CommandLineToArgvW`, gave back exactly the
+  items that went in.
+- `-rlogin`: the saved session's `WinTitle` became the window title, so `-load` named that session;
+  the rlogin handshake carried the user name byte for byte, as UTF-8.
+- `-ssh`: PuTTY connected and sent its version string, so it had read the password file. With the
+  file deleted first, the error box quoted the whole path, spaces and `é` included.
+- `-pwfile` with any protocol but SSH is refused with "the -pwfile option can only be used with
+  the SSH protocol". `PuttyBase` adds it on the SSH path only.
+
+The quoting this replaced put quotes only around values with a space, so a tab split a value in
+two; nothing else differed for the values above.
+
+---
+
+## When a form is on screen during Load
+
+Measured on .NET 10 with a probe form, reading `IsWindowVisible` (WS_VISIBLE on the window
+itself) at each step. `Control.Visible` is no guide here: it reads `true` throughout `Load` in
+every case below.
+
+| Form | On screen when Load starts | On screen during Load |
+|---|---|---|
+| Normal, nothing assigned | no | not until Load returns |
+| Normal, `WindowState` assigned in Load | no | **from that assignment on**, even when assigning `Normal` to a form that is already Normal |
+| `WindowState = Maximized` set before the handle exists | **yes** | yes |
+
+So the handle exists during Load, but WinForms only shows a Normal form after Load returns,
+unless something calls `ShowWindow` first. Assigning `WindowState` once the handle exists does
+exactly that. A form created maximized is shown before Load runs.
+
+`Opacity < 1` does not change any of this. The window is still shown; it is layered
+(`WS_EX_LAYERED`) and transparent. Windows draws a layered window's frame without the
+compositor, in the Windows 7 Basic style. Taking `Opacity` back to 1 removes the layered style
+from a window that is already on screen. For the main window this showed as a half-second
+window at the restored size with that old frame, in front of the maximized one (#280).
+
+Two more facts from the same probe:
+
+- **Bounds assigned to a maximized form go to its restore bounds.** `Location` and `Size` set in
+  Load on a form that is already maximized change `RestoreBounds` and leave the maximized
+  `Bounds` alone. A later restore to Normal lands at them.
+- **Posted messages run before the first paint.** A callback posted with `BeginInvoke` from Load
+  runs before the window's first `WM_PAINT`, because Windows delivers posted messages ahead of
+  paint messages. Posting slow work "so the window paints first" does not make it paint first.
+  Calling `Update()` at the start of the callback does.
+
+The three visibility rows are pinned by `FormVisibilityDuringLoadTests`, which skip on the CI
+runner: in its session a form is not visible even after `Show()`, so they only measure on a
+desktop. Why the main window
+takes its state last is in [ADR-0046](adr/0046-show-the-main-window-by-maximizing-it-last.md).
+
 ---
 
 ## Dark mode
@@ -858,7 +953,31 @@ See [ADR-0012](adr/0012-task-dialog-on-comctl32.md).
   (`new TaskDialogIcon(SystemIcons.Question)`).
 - **`TaskDialog.ShowDialog` throws without visual styles and Common Controls v6.**
 
+## A client area in the title bar
+
+For [ADR-0063](adr/0063-tabs-in-the-title-bar.md). Measured on Windows 11 at 150% on one monitor, with
+the application driven by posted messages; "read" means taken from Windows Terminal's source.
+
+- **`Form.ClientSize` ignores an override of `SizeFromClientSize`**, but coming back from maximized or
+  minimized uses it. Without the override the window comes back taller each time.
+- **`Form`'s constructor already asks for the size**, so whatever the override uses must exist before
+  `InitializeComponent`.
+- **A maximized window hangs over the screen by the frame height on every side.** The default answer
+  to `WM_NCCALCSIZE` takes that off, so an answer that puts the top back has to take it off again.
+- **Pressing a drawn button that answers `HTMINBUTTON`, `HTMAXBUTTON` or `HTCLOSE` makes Windows draw
+  its own old button there**, so the press must not reach `DefWindowProc` (read).
+- **Hover needs `TME_NONCLIENT`.** To Windows the pointer is outside the client area over the caption
+  and the buttons, so `WM_MOUSELEAVE` comes at once (read).
+- **A right-click on the caption opened no system menu**, and neither did a `WM_CONTEXTMENU` sent
+  alone. The frame opens it itself; Alt+Space works without help.
+- **A window that covers the whole work area hides an auto-hidden taskbar for good**, so two pixels are
+  left free on its edge while maximized (read; not tried here).
+
 ## Owner-drawn tab strip
+
+The application no longer has a `TabControl`: since ADR-0063 the Tabs are drawn by a strip of its own.
+What follows was measured on the native control before that, and is kept for the next one.
+
 
 **A `TabControl` paints the strip around its tabs itself, and `DrawItem` never gets the chance.**
 The owner-draw is called once per item with that item's rectangle, so the band beside the last tab,
@@ -876,8 +995,8 @@ band across a dark window, and no amount of work inside `DrawItem` reaches it.
 - **`TabControl.BackColor` is a constant.** Its getter returns `SystemColors.Control` whatever is
   assigned and its setter is empty - measured by assigning and reading straight back. So a fill
   painted with it is painting the theme's own colour back over the theme, which looks exactly like
-  a fill that never ran. `SessionTabControl` overrides the property with a real backing field, and
-  that is also the only way the painting can be tested: in a light process the themed band and
+  a fill that never ran. The control used here overrode the property with a real backing field, and
+  that was also the only way the painting can be tested: in a light process the themed band and
   `SystemColors.Control` are both `#F0F0F0`, so asserting the band *is* `Control` passes just as
   well against the defect.
 
@@ -894,18 +1013,15 @@ Segoe UI, against `GetTextExtentPoint32` and `TextRenderer`):
 - **`TabControl.Padding` recreates the window when assigned after the handle exists** - the
   handle changed on the assignment. With sessions hosted in the pages that is the teardown
   [ADR-0005](adr/0005-park-rdp-controls-before-disposing.md) keeps away from a live RDP control.
-  `TCM_SETPADDING` sent directly keeps the handle, which is what `SessionTabControl.ItemPadding`
-  does.
+  `TCM_SETPADDING` sent directly keeps the handle, which is what this project did.
 - **`TCM_SETPADDING` does not re-measure anything.** Every Tab kept its width until an item was
   set; setting any one Tab's `Text`, **even to the value it already had**, re-measured all of
   them. A font change re-measures by itself.
 - **`ItemSize` with a width of 0 sets only the height** in `Normal` mode, and does not recreate
   the window.
 
-So the connection window sends the padding, then assigns every Tab's display text again, on each
+So the connection window sent the padding, then assigned every Tab's display text again, on each
 DPI change through either route and on every font change of the strip.
-`ConnectionWindowTabWidthTests` compares every Tab after a driven DPI change with a Tab opened at
-the new DPI.
 
 **`TabPageCollection.Remove` and `Insert` each leave a window where the native tab control and
 the managed page list disagree by one.** `RemoveTabPage` drops the page from the managed list
@@ -949,6 +1065,18 @@ See [ADR-0005](adr/0005-park-rdp-controls-before-disposing.md) for the design th
   combine and the shutdown check silently stops applying.
 - **`MessageCollector` runs its writers on the calling thread**, so code reporting a stuck UI
   thread cannot use it. See [ADR-0017](adr/0017-one-filtered-writer-for-every-log-line.md).
+- **The control keeps the password it is given until told to forget it.** `RdpProtocol` resets it
+  with `IMsTscNonScriptable.ResetPassword` in the release, once the session is down (#342).
+  Microsoft documents the call as working only while the control is not connected, so it cannot
+  be made at logon, and the application's own reconnect after a disconnect reuses the password,
+  so not at the disconnect either. Measured here on mstscax 10.0.26100.8875: the cast from the
+  `MsRdpClient11NotSafeForScripting` RCW to `IMsTscNonScriptable` succeeds although the coclass's
+  managed interface list does not name it, and `ResetPassword` on a control that has never
+  connected returns S_OK. On a control that has connected and gone down it is unmeasured. The RD
+  Gateway password has no reset: `GatewayPassword` is write-only in the type library. So it is
+  overwritten with `""` at the same point and under the same guard (#344). Writing `""` through
+  `TransportSettings2` on a never-connected control returns S_OK; whether that discards mstscax's
+  earlier copy cannot be observed from outside the control.
 - **`AxMsRdpClient12` is not available on every Windows build** —
   `CLASS_E_CLASSNOTAVAILABLE`, and falling back to v11 is expected, not a fault.
 
@@ -1040,14 +1168,172 @@ understood - see [ADR-0014](adr/0014-delete-rather-than-keep.md).
   `AeadCryptographyProviderTests.EnvelopeIsSaltThenNonceThenCipherTextThenTag` asserts exactly
   that, so a change to either size fails there rather than in the field. Verified by
   reintroducing the defect: shortening the tag to 96 bits turns it red.
-- **The writer and the reader have to agree on the version.** `XmlRootNodeSerializer` writes
-  `ConfVersion` and `XmlConnectionsDeserializer.MinSupportedConfVersion` refuses anything below
-  it. Writing a version this build will not read makes every file it saves unopenable, and only
-  on the next start. `ConfVersionSerializedIsTheOnlySupportedVersion` pins the pair.
+- **Every format this build writes, it can read.** `XmlRootNodeSerializer` writes `ConfVersion`
+  and `XmlConnectionsDeserializer` refuses anything outside the versions it reads. Writing a
+  version this build will not read makes every file it saves unopenable, and only on the next
+  start. Until format 3.0 this was the stricter rule "exactly one version, written and read";
+  [ADR-0051](adr/0051-connections-file-format-3-0.md) relaxes it so that a build can read 2.9 and
+  3.0 while it writes either. Pre-2.9 and upstream files stay refused (ADR-0014). Since format 3.0
+  step 2 (#324) the set read is {2.9, 3.0}, and `EveryConfVersionThisBuildWritesIsReadable` checks
+  every profile the saver and the export build against it. Since step 3 (#325) both are read and
+  written; see "Format 3.0 on disk" below.
+- **`ConfVersion` has to stay in X.Y form.** Builds before format 3.0 step 2 parse it with
+  `Convert.ToDouble`: `3.0` is above a 2.9 build's maximum and gets the incompatible-version
+  dialog, but `3.0.0` throws a `FormatException` with no dialog, and `2.10` reads as 2.1 and is
+  refused as a legacy file. Read from the code, not run against an older build. This build parses
+  it strictly as X.Y (`ConfVersion`, a point or a comma, one digit after it), so anything else gets
+  the incompatible-version dialog; `AFileAtAnUnsupportedVersionIsRefused` covers 3.1, `3.0.0` and
+  `2.10`.
+- **An unknown cipher, mode or key derivation name is refused by name** (`EncryptionNames`),
+  never read as AES or GCM. Up to format 3.0 step 2 an unparseable `EncryptionEngine` or
+  `BlockCipherMode` silently became AES/GCM, and `Enum.TryParse` also took `1` for Twofish. An
+  absent attribute is still read as 2.9's AES or GCM, which every 2.9 file this fork wrote names.
+- **The root `ConfVersion` alone says how to decode a value.** A 2.9 envelope starts with a
+  random salt, so about one 2.9 value in 256 starts with any given byte, including the version
+  byte a 3.0 envelope starts with. Telling the two apart by their bytes would misread some of them.
 - **A decrypt failure on load is not always a wrong password.** `ConnectionsFileIsAuthentic`
   decrypts the `Protected` attribute and, when that throws, falls through to `Authenticate` and
   prompts. An envelope the build cannot parse therefore presents as a password prompt that
   cannot succeed - which is why the version gate exists and runs first.
+
+### Format 3.0 on disk
+
+What [ADR-0051](adr/0051-connections-file-format-3-0.md) left to the implementation (#325), as
+`ConfVersion30FileCryptography` and `KeySlotXml` write it. The known-answer vectors in
+`ConfVersion30FileCryptographyTests` were computed outside the code (Python's `hashlib` and `hmac`
+for PBKDF2, NFKC and HKDF; `AesGcm` called directly for the envelope), and three committed files
+under `Resources/Golden` pin the whole layout byte for byte.
+
+- **The root** keeps `EncryptionEngine="AES"` and `BlockCipherMode="GCM"`, so an older build parses
+  it and refuses it by version, and drops `KdfIterations` and `Protected`: the key slot carries the
+  one, and its type replaces the other. Its children are one or more `KeySlot` elements, then
+  either the connections (per-value) or one `EncryptedContent` element (full-file). The schema is
+  `Schemas/mremoteng_confcons_v3_0.xsd`, in the same namespace as 2.9 (ADR-0024).
+- **Subkeys** are HKDF-Expand with SHA-256 over the 256-bit file key, with the info
+  `mRemoteUG/3.0|value` for the values and `mRemoteUG/3.0|document` for the document.
+- **`<file-key id>`**, the third field of a value's associated data, is the first 16 bytes of
+  HKDF-Expand(SHA-256, file key, `mRemoteUG/3.0|file-key-id`), in lowercase hex (32 characters).
+  It is derived, never written to the file, and names the key without revealing it, so a value
+  copied from a file with another key does not decrypt.
+- **Envelope**, for values, the document and the slot's wrap alike: `0x03`, a 12-byte random nonce,
+  the AES-256-GCM ciphertext, the 16-byte tag, base64 in the XML. A value's associated data is
+  `mRemoteUG/3.0|AES-256-GCM|<file-key id>|<attribute name>`; the document's puts
+  `EncryptedContent` in the last place. An empty value stays empty, as in 2.9.
+- **Password slot:** `<KeySlot Type="password" Kdf="Pbkdf2HmacSha512" Iterations="…" Salt="…"
+  WrappedKey="…" />`, a 16-byte salt, and the associated data
+  `mRemoteUG/3.0|key-slot|password|Pbkdf2HmacSha512|<iterations>|<salt in base64>`. **Read range:
+  100,000 to 10,000,000.** ADR-0051 sets the Options range (100,000 to 2,000,000) and the read
+  ceiling but no read floor; the floor is the setting's, so every count this build can write is
+  read and nothing weaker. A count outside it, or another KDF, is refused before any prompt.
+- **Obfuscated slot:** `<KeySlot Type="obfuscated" WrappedKey="…" />`, wrapped under
+  HKDF(SHA-256, `"mR3m"`, empty salt, `mRemoteUG/3.0|obfuscated`) with the associated data
+  `mRemoteUG/3.0|key-slot|obfuscated`. Anyone can compute that key; the slot only tells the loader
+  that no prompt and no derivation are needed. A slot that does not open fails the load as damaged,
+  without a prompt.
+- **Certificate slots** ([ADR-0056](adr/0056-certificate-key-slots.md), #327), as
+  `CertificateKeySlots` and `KeySlotXml` write them:
+  `<KeySlot Type="certificate" Method="…" Thumbprint="…" Subject="…" Certificate="…" KeyExchange="…"
+  WrappedKey="…" />`, and for `Type="certificate+password"` also `Kdf`, `Iterations` and `Salt` as in
+  a password slot, written after `KeyExchange`.
+  - `Method` is `RSA-OAEP-SHA256`, `RSA-OAEP-SHA1`, `ECDH-P256` or `ECDH-P384`, compared exactly;
+    anything else, PKCS#1 v1.5 included, is refused by name. `Thumbprint` is the SHA-1 thumbprint in
+    uppercase hex, `Subject` the subject as Windows formats it; both must be what `Certificate` (the
+    DER, base64) says, or the slot is refused.
+  - `KeyExchange` is the RSA-OAEP ciphertext of a random 32-byte secret, or the ephemeral ECDH public
+    key as a SubjectPublicKeyInfo. The ECDH secret is SHA-256 over the raw shared secret, which is
+    what `ECDiffieHellman.DeriveKeyFromHash(…, SHA256)` and CNG's `BCRYPT_KDF_HASH` compute
+    (`TheEcdhSecretIsSha256OverTheRawSharedSecret` checks it against the raw secret from the other
+    side).
+  - The wrapping key is HKDF-SHA256 with an empty salt over the secret (`certificate`) or over the
+    secret followed by the 32-byte PBKDF2-HMAC-SHA512 password key (`certificate+password`), with the
+    info `mRemoteUG/3.0|key-slot|certificate` or `mRemoteUG/3.0|key-slot|certificate+password`,
+    pinned by known-answer vectors computed in Python. The wrap is the usual envelope with the
+    associated data `mRemoteUG/3.0|key-slot|<type>|<Method>|<SHA-256 of the DER, lowercase
+    hex>|<KeyExchange>`, followed by `|Pbkdf2HmacSha512|<iterations>|<salt>` for
+    `certificate+password`.
+  - The header MAC covers every attribute of a certificate slot like any other slot.
+  - An "mRemoteUG XML" export ([ADR-0057](adr/0057-an-export-keeps-the-files-certificate-slots.md))
+    writes these slots again around its own file key from the `Certificate` attribute alone, with
+    the same `Method`, a new `KeyExchange` and a new `WrappedKey`; no private key is used.
+  - The certificate's private key is found by thumbprint in `CurrentUser\My` and used through
+    `GetRSAPrivateKey()` or `GetECDiffieHellmanPrivateKey()`. Measured here with certificates made in
+    the tests: an ECDH certificate signed by a separate ECDSA issuer with its ECDH key attached by
+    `CopyWithPrivateKey` opens; `CopyWithPrivateKey(ECDiffieHellman)` refuses a certificate whose key
+    usage lacks key agreement ("The provided key does not match the public key algorithm").
+- **Smartcards, from the documentation, not measured here** (no card on the development machine;
+  the lab check on #327):
+  - The smartcard KSP removes OAEP padding in software when a card can only do a raw RSA operation
+    ([CARD_RSA_DECRYPT_INFO](https://learn.microsoft.com/en-us/previous-versions/dn468737(v=vs.85)),
+    [PFN_CSP_UNPAD_DATA](https://learn.microsoft.com/en-us/previous-versions/dn468771(v=vs.85))).
+    No page says which OAEP hashes that accepts; hence the fallback, chosen when the slot is added.
+  - A CryptoAPI key comes back as `RSACryptoServiceProvider`, whose `Decrypt` takes PKCS#1 or
+    OAEP-SHA1 only
+    ([RSACryptoServiceProvider.Decrypt](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.rsacryptoserviceprovider.decrypt)).
+  - A card's secret agreement offers the hash, HMAC, TLS-PRF and SP800-56A KDFs, not the raw secret
+    ([CardDeriveKey](https://learn.microsoft.com/en-us/previous-versions/dn468718(v=vs.85))).
+    `GetECDiffieHellmanPrivateKey()` returns null for a CNG key in the ECDSA algorithm group, so a
+    card's signing key cannot hold a slot; its paired ECDH key can, if the card exposes it with a
+    certificate.
+  - `HasPrivateKey` only checks the certificate's key provider property, so a propagated smartcard
+    certificate is listed and found with the card removed; the private key operation then fails or
+    Windows asks for the card. Which of the two, and with which error, is for the lab.
+- **Header MAC** ([ADR-0053](adr/0053-authenticate-the-format-3-0-header.md)): the root attribute
+  `HeaderMac`, written last, is HMAC-SHA256 in base64 under HKDF-Expand(SHA-256, file key,
+  `mRemoteUG/3.0|header-mac`). It covers every attribute of the root except itself and namespace
+  declarations (`xmlns:mrng`, which the XML Infoset does not count as an attribute), and every
+  attribute of every `KeySlot` child, slots in document order. An attribute outside the empty
+  namespace is named `{namespace-uri}local-name`. **Canonical form:** a sequence of fields, each its
+  UTF-8 byte length in decimal ASCII, `:`, then its UTF-8 bytes, nothing between fields:
+  `mRemoteUG/3.0|header-mac`; `root`; the number of root attributes; each root attribute's name and
+  value, sorted by name (ordinal, UTF-16 code units); `slots`; the number of slots; then per slot
+  the number of its attributes and each name and value, sorted the same way. The length prefixes
+  make it unambiguous without escaping. Example, pinned by
+  `TheHeaderCanonicalFormIsTheKnownAnswer`:
+  `24:mRemoteUG/3.0|header-mac4:root1:311:ConfVersion3:3.018:FullFileEncryption4:true4:Name15:Verbindungen ü5:slots1:11:24:Type10:obfuscated10:WrappedKey4:AA==`.
+  The load checks it right after the file key is unwrapped, before the slots are removed or the
+  document decrypted; a missing or different MAC fails the load with "has been modified". The MACs
+  of the three committed fixtures were recomputed in Python from the fixture alone and match. A
+  base64 MAC that differs only in its padding bits decodes to the same bytes and is accepted; that
+  is the base64 encoding, not a weakness of the MAC.
+- **Load time, measured on the development machine** (`ConfVersion30FileTests`, three runs each):
+  500 connections, each with a password and a gateway password, load in 167-187 ms at 3.0 full-file
+  and 210,000 iterations, one derivation. The same 500 at 2.9 per-value and 1,000 iterations, one
+  derivation per value, load in 422-424 ms. A 2.9 file at a 3.0-like count would grow with
+  values × iterations; 3.0's cost is one derivation whatever the size.
+- **What a save writes.** A file read as 3.0 is saved as 3.0, keeping its file key and its slot
+  while the password is unchanged, so an autosave derives nothing; a file read as 2.9 is saved as
+  2.9 until it is upgraded; a new file follows the `ConnectionFileFormat` setting, `3.0` by default
+  since the upgrade flow (#326). Only the exact value `2.9` there writes 2.9; anything else a
+  hand-edited `user.config` holds writes 3.0. A changed password gets a new file key
+  ([ADR-0052](adr/0052-a-new-file-key-when-the-password-changes.md)).
+- **The upgrade flow (#326),** as `ConnectionsFileUpgrade` and `ConnectionsService` implement it:
+  - Opening a 2.9 file (not an import, and not the load that follows `NewConnectionsFile`) first
+    checks `ConnectionFileNeverUpgrade`, the paths answered "Never for this file", full paths
+    joined by `|` and compared ignoring case; then `ConnectionFileUpgradePolicy` (`Ask`, the
+    default, `Automatically` or `Never`; any other value is `Ask`). "Later", or closing the
+    prompt, changes nothing and asks again on the next open.
+  - The upgrade creates the 3.0 key first (a 2.9 password with broken Unicode fails here, before
+    anything is written), then copies the file into `pre-3.0\<name>` next to it (a second upgrade
+    adds the time to the name rather than overwrite a copy), then saves at once. A failed save puts
+    the 2.9 cryptography back, so the next save writes what is on disk.
+  - **The copy is never pruned.** A backup name format of `{0}.{1}.bak` gives the search pattern
+    `confCons.xml.*.bak`, which matches a fixed name such as `confCons.xml.pre-3.0.bak` beside the
+    file (measured: `TheRollingBackupNeverPrunesThePre30Copy` prunes such a file). A format that
+    names a folder, such as `pre-3.0\{0}{1}`, makes `Directory.GetFiles` search that folder and
+    match the copy itself (measured: the same test fails with the exclusion removed), so
+    `FileBackupLookup` leaves the `pre-3.0` folder out by path, whatever the format. The default
+    invariant `{1}` of `{0}.{1}.bak` contains `/` and `:`, so that format cannot write a backup at
+    all; it only matters as a search pattern.
+  - **Changing the 3.0 strength in Options re-wraps the open file's key** at the new count, with a
+    new salt and the same file key, and saves (`ConfVersion30FileCryptography.WithIterations`).
+    Only an explicit change does: a save otherwise keeps the file's own count, as ADR-0052 says.
+    Changing full-file versus per-value saves the open 3.0 file in the new scope at once.
+  - The "file without a password is only obfuscated" warning goes to the message collector once
+    per `ConnectionsService`, that is once per session, on the first load or save of such a file.
+- **The XML export** is 3.0 ("mRemoteUG XML"): a new file key of its own, a password slot under the
+  file's password at the 3.0 strength, or an obfuscated slot, scoped as the 3.0 setting says.
+  "mRemoteUG XML (2.9 compatible)" is the 2.9 export, per value at the 2.9 count, as every XML
+  export was before.
 
 ---
 
@@ -1122,6 +1408,33 @@ wrong answer is a plausible-looking string, not an error.
   `v2.2.0-rc.1-1-g...`. `ComputeVersionFromGit` cannot parse that and fell back to the seed,
   `2.1.0`, without a warning. `--exclude "*-*"` makes describe skip it and answer
   `v2.1.0-2-g...`. See [ADR-0030](adr/0030-derive-the-version-from-git-tags.md).
+
+---
+
+## Changing a setting's default
+
+Measured 2026-12-11 on .NET 10 (`net10.0-windows`, System.Configuration.ConfigurationManager 10.0)
+with a throwaway console app: one `ApplicationSettingsBase` class on `LocalFileSettingsProvider`,
+as `Settings` is, with a `bool` setting defaulting to `True` and an `int` beside it, run against a
+fresh `user.config`
+(for #457, which turned `SwitchToMCOnInformation`'s default off; the setting is gone since #517).
+
+- **A setting that is only read is not written.** Read the `bool`, change the `int`, `Save()`:
+  the file holds the `int` alone. The same without reading the `bool` at all.
+- **A setting assigned its own value is written.** `Flag = Flag`, then `Save()`: the file holds
+  `<value>True</value>`. That is what every Options page does on OK, for every setting on it:
+  `SaveSettings` copies each checkbox back whether it changed or not, and `OptionsForm` saves once
+  after the last page.
+- **A stored value wins over a changed default; an absent one takes it.** Rebuilt with the default
+  `False` at the same path: the file from the step above still read `True`, a file without the
+  setting read `False`.
+- **A stored value whose setting no longer exists is ignored.** Measured 2026-12-30 for #517, the same
+  way: two values without a property beside the `int`, one of them no valid number. The `int` loaded,
+  changed and saved with no exception.
+
+So a default change reaches every installation where Options was never confirmed, and none where
+it was, and a stored `True` cannot be told apart from a default the user merely accepted. There is
+nothing to migrate on: a migration would overwrite choices it cannot recognise.
 
 ---
 
@@ -1447,6 +1760,20 @@ Two traps when checking a hand-laid-out window:
   y, width and height are *all* zero, so controls whose edges merely touch (stacked radio
   buttons) read as overlapping. Test `shared.Width > 0 && shared.Height > 0`.
 
+Pumping messages in a test (measured, issues #224 and #370):
+
+- **`Thread.Sleep(5)` sleeps a whole timer tick, 15.6 ms** at the default resolution. The old
+  `40 x { DoEvents; Sleep(5) }` pump cost about 625 ms whatever there was to do, and was most of
+  the suite's run time. `MessagePump.UntilIdle` in the test project pumps until the queue has
+  been empty for a few rounds instead, with no sleep.
+- **`Application.DoEvents` does not raise `Application.Idle`** on the test thread, so no pump
+  gives an idle turn. Work queued for one (the deferred disposal) is driven by hand with
+  `DeferredControlDisposal.RunOneIdleTurnForTests`.
+- **A pump only matters for posted work.** A tab close runs its teardown synchronously on the UI
+  thread, so most pumps after a `Close()` are not load-bearing. Where a test asserts that
+  something did *not* happen, check it against a mutation that does the wrong thing in a posted
+  callback: with no pump, or one that stops too early, such a test passes against the defect.
+
 Two things that cannot be tested directly, and what stands in:
 
 - **`FrmMain` cannot be constructed in a test at all**, so the DPI sweep lives in
@@ -1457,6 +1784,41 @@ Two things that cannot be tested directly, and what stands in:
   `CurrentAutoScaleDimensions` is already cached — the factor comes out 1.0 and only auto-sizing
   controls move. Testing a larger system font therefore requires `Application.SetDefaultFont`
   before any control exists, which is what `--selftest --largefont` does.
+
+An exception in a UI thread's callback during a test (measured on WinForms 10.0.16, issue #423):
+
+- **`Application.ThreadException` is one slot per thread.** A second `+=` replaces the first
+  handler rather than adding to it, removing the second leaves the thread with none, and one added on
+  one thread is not there on another. With none, WinForms answers the exception with its modal
+  dialog, and the test host waits for a click.
+- **`Application.SetUnhandledExceptionMode(mode)` sets only the calling thread**, even without
+  `threadScope`: the process-wide flag stays 0, and a thread started afterwards is unaffected. It
+  throws once the calling thread has constructed any control, a handle or not. So a mode set once
+  at the start of a test run does not reach the threads STA fixtures run on.
+- **`ThrowException` is no safer.** It bypasses the handler, so an exception from a posted
+  callback comes out of the pump in the test, but one from a callback Windows makes from the
+  kernel - a `Resize` raised by `SetWindowPos` - ends the process.
+
+So the test project puts a recording handler on each test's thread before the test and checks it
+after (`FailTheTestOnAUiThreadExceptionAttribute`), and `MessageLoopThread` puts one on its own.
+
+Which thread a test runs on depends on the test host (measured with NUnit adapter 5.2, issue #436):
+
+- **Under VSTest, Stryker's runner, each `[Apartment(STA)]` fixture got a thread of its own**,
+  because the host's thread is MTA, and that thread ended with the fixture. Under Microsoft
+  Testing Platform (`dotnet test`) every fixture ran on the same thread.
+- **Windows destroys a window when the thread that created it ends, and WinForms does not
+  notice.** `FrmMain.Default.Handle` went on returning the handle, but `IsWindow` was false and
+  its owner thread 0, so a message sent to it was lost and what `BeginInvoke` posted to it never
+  ran. Nine activation tests failed in Stryker's initial run that way while passing under
+  `dotnet test`, looking like a defect in the code they test.
+- **`GetForegroundWindow` returned 0 in the VSTest host** and a window of another process under
+  MTP. Not the cause: the failing tests read the foreground through a seam they set, or not at
+  all, and pass under VSTest once the window is alive.
+
+So the test assembly runs on one STA thread (`[assembly: Apartment(STA)]` in the test project's
+`AssemblyInfo.cs`), as the application's UI does, and `MainWindowThread.RequireTheCallingThread`
+fails a fixture that would reach a dead main window, saying why.
 
 ---
 

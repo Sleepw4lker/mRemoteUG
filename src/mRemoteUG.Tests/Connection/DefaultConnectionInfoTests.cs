@@ -75,8 +75,94 @@ public class DefaultConnectionInfoTests
             $"{settingName} is not user-scoped, so it cannot be saved");
     }
 
+    // The settings are written to user.config as plain text by LocalFileSettingsProvider, so a
+    // password must never reach them (#316). Before the fix this test measured the opposite: the
+    // setting's serialized value, the text the provider writes, was the password itself. A fresh
+    // Settings instance is a scratch copy that is never saved, so the real user.config is untouched.
+    [TestCase(nameof(ConnectionInfo.Password))]
+    [TestCase(nameof(ConnectionInfo.RDGatewayPassword))]
+    public void SavingTheDefaultsDoesNotPutAPasswordInUserConfig(string propertyName)
+    {
+        const string secret = "issue-316-secret";
+        var settings = new Settings();
+        PropertyInfo property = typeof(ConnectionInfo).GetProperty(propertyName)!;
+        object? original = property.GetValue(DefaultConnectionInfo.Instance);
+        try
+        {
+            property.SetValue(DefaultConnectionInfo.Instance, secret);
+            DefaultConnectionInfo.Instance.SaveTo(settings, a => "ConDefault" + a);
+
+            SettingsPropertyValue stored = settings.PropertyValues["ConDefault" + propertyName];
+            Assert.That(stored?.SerializedValue, Is.Not.EqualTo(secret));
+        }
+        finally
+        {
+            property.SetValue(DefaultConnectionInfo.Instance, original);
+        }
+    }
+
+    [TestCase(nameof(ConnectionInfo.Password))]
+    [TestCase(nameof(ConnectionInfo.RDGatewayPassword))]
+    public void LoadingTheDefaultsDoesNotTakeAPasswordFromUserConfig(string propertyName)
+    {
+        var settings = new Settings();
+        typeof(Settings).GetProperty("ConDefault" + propertyName)!.SetValue(settings, "left-over");
+        PropertyInfo property = typeof(ConnectionInfo).GetProperty(propertyName)!;
+        object? original = property.GetValue(DefaultConnectionInfo.Instance);
+        try
+        {
+            property.SetValue(DefaultConnectionInfo.Instance, string.Empty);
+            DefaultConnectionInfo.Instance.LoadFrom(settings, a => "ConDefault" + a);
+
+            Assert.That(property.GetValue(DefaultConnectionInfo.Instance), Is.Empty);
+        }
+        finally
+        {
+            property.SetValue(DefaultConnectionInfo.Instance, original);
+        }
+    }
+
+    [Test]
+    public void ANewConnectionTakesNoPasswordFromTheDefaults()
+    {
+        var saveTarget = new ConnectionInfo();
+        string originalPassword = DefaultConnectionInfo.Instance.Password;
+        string originalGatewayPassword = DefaultConnectionInfo.Instance.RDGatewayPassword;
+        try
+        {
+            DefaultConnectionInfo.Instance.Password = "issue-316-secret";
+            DefaultConnectionInfo.Instance.RDGatewayPassword = "issue-316-secret";
+            DefaultConnectionInfo.Instance.SaveTo(saveTarget);
+
+            Assert.That(saveTarget.Password, Is.Empty);
+            Assert.That(saveTarget.RDGatewayPassword, Is.Empty);
+        }
+        finally
+        {
+            DefaultConnectionInfo.Instance.Password = originalPassword;
+            DefaultConnectionInfo.Instance.RDGatewayPassword = originalGatewayPassword;
+        }
+    }
+
+    // In memory only: Settings.Default is never saved here, and the value is put back.
+    [Test]
+    public void ANewConnectionDoesNotReadTheGatewayPasswordSetting()
+    {
+        string stored = Settings.Default.ConDefaultRDGatewayPassword;
+        try
+        {
+            Settings.Default.ConDefaultRDGatewayPassword = "left-over";
+
+            Assert.That(new ConnectionInfo().RDGatewayPassword, Is.Empty);
+        }
+        finally
+        {
+            Settings.Default.ConDefaultRDGatewayPassword = stored;
+        }
+    }
+
     private static IEnumerable<PropertyInfo> GetConnectionInfoProperties()
     {
-        return new ConnectionInfo().GetSerializableProperties();
+        return DefaultConnectionInfo.Instance.GetSerializableProperties();
     }
 }

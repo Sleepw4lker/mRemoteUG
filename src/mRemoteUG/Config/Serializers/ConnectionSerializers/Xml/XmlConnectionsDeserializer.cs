@@ -1,6 +1,7 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Security;
+using System.Security.Cryptography;
 using System.Text;
 using System.Xml;
 
@@ -21,28 +22,47 @@ namespace mRemoteUG.Config.Serializers.Xml;
 
 public class XmlConnectionsDeserializer
 {
-    private double _confVersion;
-    private readonly string _connectionFileName;
-    private const double MaxSupportedConfVersion = 2.9;
+    private static readonly ConfVersion s_confVersion29 = ConfVersion.Parse(EncryptionProfile.ConfVersion29);
+    private static readonly ConfVersion s_confVersion30 = ConfVersion.Parse(EncryptionProfile.ConfVersion30);
 
     /// <summary>
-    /// The oldest connection file this build can read, which is the oldest it has ever
-    /// written. 2.9 is the AES-GCM envelope with a 96-bit nonce; 2.8 and below used a
-    /// 128-bit nonce that the platform AesGcm cannot accept. Those files are refused here,
-    /// by version, rather than left to fail later as an authentication failure and a
-    /// password prompt that cannot succeed.
+    /// The versions this build reads (ADR-0051). Every version it writes has to be among them,
+    /// or every file it saves is unopenable on the next start. Anything else is refused here, by
+    /// version, rather than left to fail later as an authentication failure and a password
+    /// prompt that cannot succeed. The oldest, 2.9, is the AES-GCM envelope with a 96-bit nonce;
+    /// 2.8 and below used a 128-bit nonce that the platform AesGcm cannot accept (ADR-0014).
     /// </summary>
-    private const double MinSupportedConfVersion = 2.9;
+    private static readonly ConfVersion[] s_readableConfVersions = [s_confVersion29, s_confVersion30];
+
+    private static readonly ConfVersion s_oldestReadableConfVersion = s_readableConfVersions.Min();
+    private static readonly ConfVersion s_newestReadableConfVersion = s_readableConfVersions.Max();
+
+    /// <summary>The root's ConfVersion as the file writes it, or "none", for the refusals.</summary>
+    private string _confVersionAsWritten = "none";
+    private readonly string _connectionFileName;
     private readonly RootNodeInfo _rootNodeInfo = new RootNodeInfo(RootNodeType.Connection);
     private readonly List<string> _skippedConnections = new List<string>();
 
-    public Func<SecureString?>? AuthenticationRequestor { get; set; }
+    /// <summary>
+    /// Whether this load is an import, which draws a new Id for every connection and folder
+    /// instead of reading the file's. Importing the same file twice, or the open file, used to
+    /// give duplicate Ids, and the open sessions are tracked by Id.
+    /// </summary>
+    private bool _import;
+
+    public Func<string?>? AuthenticationRequestor { get; set; }
+
+    /// <summary>Whether a file with this root ConfVersion gets past the version check.</summary>
+    internal static bool IsReadableConfVersion(string confVersion)
+    {
+        return ConfVersion.TryParse(confVersion, out ConfVersion version) && s_readableConfVersions.Contains(version);
+    }
 
     /// <param name="authenticationRequestor">Asks for the file password when the file needs one.</param>
     /// <param name="connectionFileName">The path of the file the XML came from, named in the messages
     /// about it. Empty when the XML did not come from a file.</param>
     public XmlConnectionsDeserializer(
-        Func<SecureString?>? authenticationRequestor = null,
+        Func<string?>? authenticationRequestor = null,
         string connectionFileName = "")
     {
         AuthenticationRequestor = authenticationRequestor;
@@ -55,9 +75,14 @@ public class XmlConnectionsDeserializer
         return Deserialize(xml, false);
     }
 
+    /// <param name="xml">The connections file's content.</param>
+    /// <param name="import">Whether the file is imported into the open one rather than opened.
+    /// An import is a copy, so every connection and folder gets a new Id; an opened file keeps
+    /// the Ids it was saved with.</param>
     /// <returns>The connections, or null when the file's password was not given.</returns>
     public ConnectionTreeModel? Deserialize(string xml, bool import)
     {
+        _import = import;
         try
         {
             if (IsEmpty(xml))
@@ -66,33 +91,30 @@ public class XmlConnectionsDeserializer
             }
 
             XmlDocument xmlDocument = LoadXmlConnectionData(xml);
-            ValidateConnectionFileVersion(xmlDocument.DocumentElement);
+            ConfVersion confVersion = ValidateConnectionFileVersion(xmlDocument.DocumentElement);
 
             // Not null: LoadXml refuses a document without a root element.
             XmlElement rootXmlElement = xmlDocument.DocumentElement
                 ?? throw new InvalidDataException("The connections file has no root element.");
             InitializeRootNode(rootXmlElement);
-            XmlConnectionsDecryptor decryptor = CreateDecryptor(_rootNodeInfo, rootXmlElement);
-            var connectionTreeModel = new ConnectionTreeModel();
-            connectionTreeModel.AddRootNode(_rootNodeInfo);
 
-            string protectedString = ReadAttribute(rootXmlElement, "Protected", "");
-            if (!decryptor.ConnectionsFileIsAuthentic(
-                    protectedString,
-                    _rootNodeInfo.PasswordString.ConvertToSecureString()))
+            // The root's ConfVersion alone chooses the decoder (ADR-0051): never the bytes of a
+            // value, because about one 2.9 value in 256 starts with the byte a 3.0 envelope
+            // starts with. Each opener leaves the root holding the connections in clear.
+            IConnectionsFileCryptography? fileCryptography = confVersion == s_confVersion30
+                ? OpenConfVersion30(rootXmlElement)
+                : OpenConfVersion29(rootXmlElement);
+            if (fileCryptography == null)
             {
                 return null;
             }
 
-            if (ReadBoolAttribute(rootXmlElement, "FullFileEncryption", false))
-            {
-                string decryptedContent = decryptor.Decrypt(rootXmlElement.InnerText);
-                rootXmlElement.InnerXml = decryptedContent;
-            }
+            var connectionTreeModel = new ConnectionTreeModel { FileCryptography = fileCryptography };
+            connectionTreeModel.AddRootNode(_rootNodeInfo);
 
             _skippedConnections.Clear();
             _reportedMissingAttributes.Clear();
-            AddNodesFromXmlRecursive(rootXmlElement, _rootNodeInfo, decryptor);
+            AddNodesFromXmlRecursive(rootXmlElement, _rootNodeInfo, fileCryptography);
             ShowSkippedConnectionsSummaryIfNeeded();
 
             return connectionTreeModel;
@@ -168,34 +190,53 @@ public class XmlConnectionsDeserializer
         return $"Its backups are in {folder}; the newest is {Path.GetFileName(newest.Path)} from {taken}.";
     }
 
-    private void ValidateConnectionFileVersion(XmlElement? connectionsRootElement)
+    /// <summary>
+    /// The file's version, if this build reads it. A file without one is an old file; one that
+    /// is not X.Y, or is newer than the versions read here, gets the incompatible-version dialog.
+    /// </summary>
+    private ConfVersion ValidateConnectionFileVersion(XmlElement? connectionsRootElement)
     {
-        if (connectionsRootElement != null && connectionsRootElement.HasAttribute("ConfVersion"))
+        if (connectionsRootElement == null || !connectionsRootElement.HasAttribute("ConfVersion"))
         {
-            _confVersion = Convert.ToDouble(
-                connectionsRootElement.GetAttribute("ConfVersion").Replace(",", "."),
-                CultureInfo.InvariantCulture);
-        }
-        else
-        {
+            // Log only: the refusal has a dialog of its own
             Runtime.MessageCollector.AddMessage(MessageClass.WarningMsg, Language.strOldConffile);
+            RefuseLegacyVersion();
         }
 
-        if (_confVersion < MinSupportedConfVersion)
+        _confVersionAsWritten = connectionsRootElement.GetAttribute("ConfVersion");
+        if (!ConfVersion.TryParse(_confVersionAsWritten, out ConfVersion version))
         {
-            ShowUnsupportedLegacyVersionDialogBox();
-            throw new InvalidDataException(
-                $"Connection file format {_confVersion} is no longer supported " +
-                $"(oldest supported is {MinSupportedConfVersion}).");
+            RefuseIncompatibleVersion();
         }
 
-        if (!(_confVersion > MaxSupportedConfVersion))
+        if (version.CompareTo(s_oldestReadableConfVersion) < 0)
         {
-            return;
+            RefuseLegacyVersion();
         }
 
+        if (!s_readableConfVersions.Contains(version))
+        {
+            RefuseIncompatibleVersion();
+        }
+
+        return version;
+    }
+
+    [DoesNotReturn]
+    private void RefuseLegacyVersion()
+    {
+        ShowUnsupportedLegacyVersionDialogBox();
+        throw new InvalidDataException(
+            $"Connection file format {_confVersionAsWritten} is no longer supported " +
+            $"(oldest supported is {s_oldestReadableConfVersion}).");
+    }
+
+    [DoesNotReturn]
+    private void RefuseIncompatibleVersion()
+    {
         ShowIncompatibleVersionDialogBox();
-        throw new InvalidDataException($"Incompatible connection file format (file format version {_confVersion}).");
+        throw new InvalidDataException(
+            $"Incompatible connection file format (file format version {_confVersionAsWritten}).");
     }
 
     // Not null: ProductName reads [AssemblyProduct] first, and Properties/AssemblyInfo.cs sets it.
@@ -229,7 +270,8 @@ public class XmlConnectionsDeserializer
             "encryption format changed and there is no conversion path, so passwords in " +
             "it cannot be recovered by this build.",
             string.Format(CultureInfo.CurrentCulture, "{1}{0}File Format Version: {2}{0}Oldest Supported Version: {3}",
-                          Environment.NewLine, _connectionFileName, _confVersion, MinSupportedConfVersion));
+                          Environment.NewLine, _connectionFileName, _confVersionAsWritten,
+                          s_oldestReadableConfVersion));
     }
 
     private void ShowIncompatibleVersionDialogBox()
@@ -243,8 +285,8 @@ public class XmlConnectionsDeserializer
                 "{1}{0}File Format Version: {2}{0}Highest Supported Version: {3}",
                 Environment.NewLine,
                 _connectionFileName,
-                _confVersion,
-                MaxSupportedConfVersion));
+                _confVersionAsWritten,
+                s_newestReadableConfVersion));
     }
 
     private void ShowSkippedConnectionsSummaryIfNeeded()
@@ -264,9 +306,10 @@ public class XmlConnectionsDeserializer
             message.AppendLine(CultureInfo.CurrentCulture, $"  - {skipped}");
         }
 
-        // Logged (not shown via MessageBox) so this stays safe to call from
+        // Reported rather than shown from here, so this stays safe to call from
         // headless import paths and doesn't require the main window to exist.
-        Runtime.MessageCollector.AddMessage(MessageClass.WarningMsg, message.ToString());
+        Runtime.MessageCollector.AddMessage(
+            MessageClass.WarningMsg, message.ToString(), MessageBoxKind.Background);
     }
 
     private void InitializeRootNode(XmlElement connectionsRootElement)
@@ -275,21 +318,339 @@ public class XmlConnectionsDeserializer
     }
 
     /// <summary>
-    /// Builds the decryptor for this file. There is one supported combination, AES+GCM, and
-    /// one supported file version, so there is no fallback: an unreadable file is a load
+    /// Opens a 2.9 file: the trial decryption of the Protected marker with the default
+    /// password, then a prompt if that fails, then the document if it is fully encrypted.
+    /// </summary>
+    /// <returns>The file's cryptography, or null when its password was not given.</returns>
+    private IConnectionsFileCryptography? OpenConfVersion29(XmlElement rootXmlElement)
+    {
+        XmlConnectionsDecryptor decryptor = CreateDecryptor(_rootNodeInfo, rootXmlElement);
+        string protectedString = ReadAttribute(rootXmlElement, "Protected", "");
+        if (!decryptor.ConnectionsFileIsAuthentic(protectedString))
+        {
+            return null;
+        }
+
+        IConnectionsFileCryptography fileCryptography = decryptor.OpenFile(
+            ReadBoolAttribute(rootXmlElement, "FullFileEncryption", false)
+                ? EncryptionScope.FullFile
+                : EncryptionScope.PerValue);
+        if (fileCryptography.Profile.Scope == EncryptionScope.FullFile)
+        {
+            string decryptedContent = fileCryptography.DecryptDocument(rootXmlElement.InnerText);
+            rootXmlElement.InnerXml = decryptedContent;
+        }
+
+        return fileCryptography;
+    }
+
+    /// <summary>How many times a 3.0 file's password is asked for before the load gives up, as for 2.9.</summary>
+    private const int ConfVersion30PasswordPrompts = 3;
+
+    /// <summary>NTE_BAD_KEY: CNG's answer when a private key is not allowed the operation asked of it.</summary>
+    private const int NteBadKey = unchecked((int)0x80090003);
+
+    /// <summary>
+    /// Derives a 3.0 password slot's key. Replaced by a test that counts the derivations a load
+    /// costs: one per file (ADR-0051).
+    /// </summary>
+    internal IPasswordKeyDerivation PasswordKeyDerivation { get; set; } = Pbkdf2HmacSha512KeyDerivation.Instance;
+
+    /// <summary>
+    /// Where a certificate slot finds its certificate and private key: <c>CurrentUser\My</c>, or a
+    /// test's own certificates, so that no test touches the user's store.
+    /// </summary>
+    internal ICertificateSource CertificateSource { get; set; } = CurrentUserCertificateSource.Instance;
+
+    /// <summary>
+    /// Opens a 3.0 file through its key slot, then the document if it is fully encrypted.
+    /// Everything that can be refused by reading the file - the cipher, the slot types, the KDF
+    /// and its parameters - is refused before anyone is asked for a password.
+    /// </summary>
+    /// <returns>The file's cryptography, or null when its password was not given.</returns>
+    private ConfVersion30FileCryptography? OpenConfVersion30(XmlElement rootXmlElement)
+    {
+        BlockCipherEngines engine = ReadEncryptionName(rootXmlElement, "EncryptionEngine", BlockCipherEngines.AES);
+        BlockCipherModes mode = ReadEncryptionName(rootXmlElement, "BlockCipherMode", BlockCipherModes.GCM);
+        if (engine != BlockCipherEngines.AES || mode != BlockCipherModes.GCM)
+        {
+            throw new InvalidDataException(
+                $"The connections file declares '{engine}+{mode}'; format 3.0 is " +
+                $"{ConfVersion30FileCryptography.CipherName} only.");
+        }
+
+        EncryptionScope scope = ReadBoolAttribute(rootXmlElement, "FullFileEncryption", false)
+            ? EncryptionScope.FullFile
+            : EncryptionScope.PerValue;
+        var slotElements = rootXmlElement.ChildNodes.OfType<XmlElement>()
+            .Where(element => element.Name == KeySlotXml.ElementName)
+            .ToList();
+        if (slotElements.Count == 0)
+        {
+            throw new InvalidDataException(
+                "The connections file is in format 3.0 but has no key slot, so nothing can open it.");
+        }
+
+        var slots = slotElements.Select(KeySlotXml.Parse).ToList();
+        ConfVersion30FileCryptography? fileCryptography = OpenKeySlot(slots, scope);
+        if (fileCryptography == null)
+        {
+            return null;
+        }
+
+        // The first thing the file key is used for, before anything else in the file is trusted:
+        // the root's attributes and the slot list are as they were saved (ADR-0053).
+        if (!ConfVersion30HeaderXml.IsAuthentic(rootXmlElement, fileCryptography))
+        {
+            throw new InvalidDataException(
+                "The connections file has been modified since it was saved: its root attributes or its key " +
+                $"slots do not match its {ConfVersion30Header.MacAttributeName}. Nothing was loaded, and the " +
+                "file was not changed.");
+        }
+
+        foreach (XmlElement slotElement in slotElements)
+        {
+            rootXmlElement.RemoveChild(slotElement);
+        }
+
+        XmlElement[] content = rootXmlElement.ChildNodes.OfType<XmlElement>()
+            .Where(element => element.Name == ConfVersion30FileCryptography.DocumentName)
+            .ToArray();
+        if (scope == EncryptionScope.FullFile)
+        {
+            if (content.Length != 1 || rootXmlElement.ChildNodes.OfType<XmlElement>().Count() != 1)
+            {
+                throw new InvalidDataException(
+                    "The connections file says it is fully encrypted but does not hold exactly one " +
+                    $"{ConfVersion30FileCryptography.DocumentName} element.");
+            }
+
+            rootXmlElement.InnerXml = fileCryptography.DecryptDocument(content[0].InnerText);
+        }
+        else if (content.Length != 0)
+        {
+            throw new InvalidDataException(
+                $"The connections file holds an {ConfVersion30FileCryptography.DocumentName} element " +
+                "but says it is not fully encrypted.");
+        }
+
+        return fileCryptography;
+    }
+
+    /// <summary>
+    /// The file key, from the first slot that opens (ADR-0051, ADR-0056): an obfuscated slot
+    /// without a prompt; else a certificate slot whose certificate is present, which needs no
+    /// prompt from this program (Windows asks for a smartcard's PIN itself); else a password or a
+    /// certificate+password slot, with the password asked for up to three times.
+    /// </summary>
+    /// <returns>The file's cryptography, or null when its password was not given.</returns>
+    /// <exception cref="InvalidDataException">
+    /// No slot can be tried: every slot needs a certificate that is not here, or whose private key
+    /// refused. Nothing is loaded, so nothing can overwrite the file.
+    /// </exception>
+    private ConfVersion30FileCryptography? OpenKeySlot(List<KeySlot> slots, EncryptionScope scope)
+    {
+        KeySlot? obfuscatedSlot = slots.FirstOrDefault(slot => slot.Type == KeySlotType.Obfuscated);
+        if (obfuscatedSlot != null)
+        {
+            try
+            {
+                var opened = ConfVersion30FileCryptography.Open(
+                    slots, obfuscatedSlot, null, null, scope, PasswordKeyDerivation);
+                Runtime.MessageCollector.AddMessage(
+                    MessageClass.InformationMsg,
+                    $"Connections file format 3.0, {scope}: opened with its obfuscated key slot. The file has no " +
+                    "password, so its contents are only obfuscated.");
+                return opened;
+            }
+            catch (EncryptionException ex)
+            {
+                // Nothing a user could type would change this: the slot was damaged or edited.
+                throw new InvalidDataException(
+                    "The connections file's obfuscated key slot does not open, so the file is damaged.", ex);
+            }
+        }
+
+        var certificateSecrets = new Dictionary<int, byte[]>();
+        var unavailable = new List<string>();
+        int signOnlyKeys = 0;
+        try
+        {
+            for (int index = 0; index < slots.Count; index++)
+            {
+                KeySlot slot = slots[index];
+                if (!slot.NeedsCertificate)
+                {
+                    continue;
+                }
+
+                byte[]? secret = RecoverCertificateSecret(slot, unavailable, ref signOnlyKeys);
+                if (secret == null)
+                {
+                    continue;
+                }
+
+                if (slot.Type == KeySlotType.CertificatePassword)
+                {
+                    certificateSecrets[index] = secret;
+                    continue;
+                }
+
+                try
+                {
+                    var opened = ConfVersion30FileCryptography.Open(
+                        slots, slot, null, secret, scope, PasswordKeyDerivation);
+                    Runtime.MessageCollector.AddMessage(
+                        MessageClass.InformationMsg,
+                        $"Connections file format 3.0, {scope}: opened with its certificate key slot, " +
+                        $"{CertificateKeyMethods.NameOf(slot.Certificate!.Method)}, certificate " +
+                        $"{slot.Certificate.Subject} ({slot.Certificate.Thumbprint}).");
+                    return opened;
+                }
+                catch (EncryptionException)
+                {
+                    unavailable.Add($"{slot.Certificate!.Subject} ({slot.Certificate.Thumbprint}): " +
+                                    "the slot does not open with its certificate's key");
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(secret);
+                }
+            }
+
+            var passwordSlots = slots
+                .Select((slot, index) => (Slot: slot, Index: index))
+                .Where(entry => entry.Slot.Type == KeySlotType.Password || certificateSecrets.ContainsKey(entry.Index))
+                .ToList();
+            if (passwordSlots.Count == 0)
+            {
+                // The card is already inserted when its key only refused to decrypt (#493).
+                string insertAdvice = unavailable.Count > signOnlyKeys
+                    ? " If the certificate is on a smart card or token, insert it and open the file again."
+                    : "";
+                throw new InvalidDataException(
+                    "The connections file can only be opened with a certificate, and none of its certificates " +
+                    "could be used here: " + string.Join("; ", unavailable) + "." + insertAdvice +
+                    " Nothing was loaded, and the file was not changed.");
+            }
+
+            return OpenWithPassword(slots, passwordSlots, certificateSecrets, scope);
+        }
+        finally
+        {
+            foreach (byte[] secret in certificateSecrets.Values)
+            {
+                CryptographicOperations.ZeroMemory(secret);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The certificate's secret for <paramref name="slot"/>, or null with the reason added to
+    /// <paramref name="unavailable"/>: the certificate is not in the store, or its key refused
+    /// (a removed card, a cancelled PIN prompt). A key that refused because it may only sign is
+    /// counted in <paramref name="signOnlyKeys"/>.
+    /// </summary>
+    private byte[]? RecoverCertificateSecret(KeySlot slot, List<string> unavailable, ref int signOnlyKeys)
+    {
+        // Not null: KeySlotXml.Parse gives every certificate slot its certificate.
+        CertificateSlotData certificate = slot.Certificate!;
+        try
+        {
+            return CertificateKeySlots.RecoverSecret(certificate, CertificateSource);
+        }
+        catch (CertificateNotFoundException)
+        {
+            unavailable.Add($"{certificate.Subject} ({certificate.Thumbprint}): not in the certificate store");
+        }
+        catch (CryptographicException ex) when (ex.HResult == NteBadKey)
+        {
+            // The Smart Card Key Storage Provider answers so, before any PIN prompt, for a key the
+            // card keeps for signing only, such as one in a YubiKey's PIV slot 9c (#493).
+            signOnlyKeys++;
+            unavailable.Add($"{certificate.Subject} ({certificate.Thumbprint}): its private key is not allowed " +
+                            "to decrypt, which a key slot needs. A key kept for signing only cannot open the file; " +
+                            "on a YubiKey or another PIV card, put the key in slot 9d (Key Management), not 9c " +
+                            "(Digital Signature)");
+        }
+        catch (CryptographicException ex)
+        {
+            unavailable.Add($"{certificate.Subject} ({certificate.Thumbprint}): its private key refused " +
+                            $"({ex.Message.Trim()})");
+        }
+
+        Runtime.MessageCollector.AddMessage(
+            MessageClass.InformationMsg,
+            $"Connections file format 3.0: the {KeySlotTypes.NameOf(slot.Type)} key slot is not usable here: " +
+            unavailable[^1]);
+        return null;
+    }
+
+    /// <summary>
+    /// The password slots, and the certificate+password slots whose secret is in hand, with up to
+    /// three prompts.
+    /// </summary>
+    private ConfVersion30FileCryptography? OpenWithPassword(
+        List<KeySlot> slots,
+        List<(KeySlot Slot, int Index)> passwordSlots,
+        Dictionary<int, byte[]> certificateSecrets,
+        EncryptionScope scope)
+    {
+        Func<string?> authenticationRequestor = AuthenticationRequestor
+            ?? throw new InvalidOperationException(
+                "The connections file is protected with a password and there is no way to ask for it.");
+        for (int prompt = 0; prompt < ConfVersion30PasswordPrompts; prompt++)
+        {
+            string? password = authenticationRequestor();
+            if (string.IsNullOrEmpty(password))
+            {
+                return null;
+            }
+
+            foreach ((KeySlot slot, int index) in passwordSlots)
+            {
+                var stopwatch = Stopwatch.StartNew();
+                try
+                {
+                    var opened = ConfVersion30FileCryptography.Open(
+                        slots, slot, password, certificateSecrets.GetValueOrDefault(index), scope,
+                        PasswordKeyDerivation);
+                    _rootNodeInfo.PasswordString = password;
+                    Runtime.MessageCollector.AddMessage(
+                        MessageClass.InformationMsg,
+                        $"Connections file format 3.0, {scope}: opened with its {KeySlotTypes.NameOf(slot.Type)} key " +
+                        $"slot, {slot.Kdf} at {slot.Iterations} iterations, derived in " +
+                        $"{stopwatch.ElapsedMilliseconds} ms.");
+                    return opened;
+                }
+                catch (EncryptionException)
+                {
+                    // A wrong password, or a slot whose parameters were changed: either way the
+                    // answer is to try the next slot and then to ask again, as 2.9 does.
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Builds the 2.9 decoder for this file. There is no fallback: an unreadable file is a load
     /// failure rather than a file that silently loses its passwords.
     /// </summary>
-    private XmlConnectionsDecryptor CreateDecryptor(RootNodeInfo rootNodeInfo, XmlElement connectionsRootElement)
+    private XmlConnectionsDecryptor CreateDecryptor(
+        RootNodeInfo rootNodeInfo,
+        XmlElement connectionsRootElement)
     {
-        // AES and GCM are the zero values of their enums, so these fallbacks are the
-        // same outcome the previous Enum.TryParse produced when it failed to parse.
-        BlockCipherEngines engine =
-            ReadEnumAttribute(connectionsRootElement, "EncryptionEngine", BlockCipherEngines.AES);
-
-        BlockCipherModes mode = ReadEnumAttribute(connectionsRootElement, "BlockCipherMode", BlockCipherModes.GCM);
+        // An absent name is 2.9's AES or GCM, which this build has always written. A name that
+        // is present and unknown is refused by name, never read as AES or GCM (ADR-0051).
+        BlockCipherEngines engine = ReadEncryptionName(
+            connectionsRootElement, "EncryptionEngine", BlockCipherEngines.AES);
+        BlockCipherModes mode = ReadEncryptionName(connectionsRootElement, "BlockCipherMode", BlockCipherModes.GCM);
 
         if (engine != BlockCipherEngines.AES || mode != BlockCipherModes.GCM)
         {
+            // Log only: the load fails on it next, and whoever asked for the load shows that
             Runtime.MessageCollector.AddMessage(MessageClass.WarningMsg,
                 $"This connections file declares '{engine}+{mode}'. Only AES+GCM is supported.");
         }
@@ -309,7 +670,7 @@ public class XmlConnectionsDeserializer
     private void AddNodesFromXmlRecursive(
         XmlElement parentXmlNode,
         ContainerInfo parentContainer,
-        XmlConnectionsDecryptor decryptor)
+        IConnectionsFileCryptography fileCryptography)
     {
         try
         {
@@ -323,7 +684,8 @@ public class XmlConnectionsDeserializer
                 // A comment (or any other node that is not an element) is not a connection.
                 // It used to be read as one with no attributes, which came back null and
                 // failed the whole load inside AddChild.
-                if (childNode is not XmlElement xmlNode)
+                var xmlNode = childNode as XmlElement;
+                if (xmlNode is null)
                 {
                     continue;
                 }
@@ -335,7 +697,7 @@ public class XmlConnectionsDeserializer
                 switch (nodeType)
                 {
                     case TreeNodeType.Connection:
-                        ConnectionInfo connectionInfo = GetConnectionInfoFromXml(xmlNode, decryptor);
+                        ConnectionInfo connectionInfo = GetConnectionInfoFromXml(xmlNode, fileCryptography);
                         if (!ProtocolTypes.IsSupported(connectionInfo.Protocol))
                         {
                             _skippedConnections.Add($"{connectionInfo.Name} ({connectionInfo.Protocol})");
@@ -344,13 +706,18 @@ public class XmlConnectionsDeserializer
                         parentContainer.AddChild(connectionInfo);
                         break;
                     case TreeNodeType.Container:
-                        var containerInfo = new ContainerInfo();
+                        // Built with the Id read from the file: CopyFrom copies only settable
+                        // properties and ConstantID has no setter, so a parameterless folder kept
+                        // the fresh Id its constructor drew and every save rewrote it. An import
+                        // draws a new Id there instead, as it does for a connection.
+                        ConnectionInfo folderFromXml = GetConnectionInfoFromXml(xmlNode, fileCryptography);
+                        var containerInfo = new ContainerInfo(folderFromXml.ConstantID);
 
-                        containerInfo.CopyFrom(GetConnectionInfoFromXml(xmlNode, decryptor));
+                        containerInfo.CopyFrom(folderFromXml);
                         containerInfo.IsExpanded = ReadBoolAttribute(xmlNode, "Expanded", containerInfo.IsExpanded);
 
                         parentContainer.AddChild(containerInfo);
-                        AddNodesFromXmlRecursive(xmlNode, containerInfo, decryptor);
+                        AddNodesFromXmlRecursive(xmlNode, containerInfo, fileCryptography);
                         break;
                 }
             }
@@ -371,15 +738,12 @@ public class XmlConnectionsDeserializer
     /// <remarks>
     /// XmlAttributeCollection's string indexer returns null for an attribute that is not
     /// present, so the <c>xmlnode.Attributes["X"].Value</c> shape this file was written in
-    /// throws on any file whose attribute set differs. It behaved worse than it looked: the
-    /// throw was caught once per connection and the half-populated connection returned
-    /// anyway, so a file missing a single early attribute loaded successfully with every
-    /// connection silently reset to its constructor defaults, and a file missing the node
-    /// <c>Type</c> attribute failed the load outright from outside that catch.
+    /// throws on any file whose attribute set differs, and a failure while reading a connection
+    /// fails the whole load (see <see cref="GetConnectionInfoFromXml"/>).
     /// <para>
     /// A connections file is the user's own data, so an absent attribute keeps the value the
-    /// record already holds and says so in the log, rather than costing the rest of the
-    /// connection. Reported once per attribute name per load, because a file that is missing
+    /// record already holds and says so in the log, rather than costing the whole file.
+    /// Reported once per attribute name per load, because a file that is missing
     /// an attribute is missing it on every node; info-level file logging is on by default, so
     /// a tester sees this without configuring anything (ADR-0013).
     /// </para>
@@ -395,7 +759,7 @@ public class XmlConnectionsDeserializer
         if (_reportedMissingAttributes.Add(name))
         {
             Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg,
-                $"Connections file has no '{name}' attribute. Keeping the existing value.", true);
+                $"Connections file has no '{name}' attribute. Keeping the existing value.");
         }
 
         return false;
@@ -412,7 +776,7 @@ public class XmlConnectionsDeserializer
     /// </summary>
     /// <remarks>
     /// A present-but-unparseable value falls back rather than throwing, for the same reason as
-    /// an absent one: discarding the rest of the connection is not a proportionate response to
+    /// an absent one: failing the whole load is not a proportionate response to
     /// one bad value, and either way the log carries it. This also removes a second latent
     /// failure -- the few attributes that were already guarded did it as
     /// <c>bool.Parse(... ?? "")</c>, and <c>bool.Parse("")</c> throws FormatException.
@@ -439,12 +803,29 @@ public class XmlConnectionsDeserializer
             : fallback;
     }
 
-    [SuppressMessage("Performance", "CA1863",
-                     Justification = "The format is a localized resource read at run time; "
-                                     + "a cached CompositeFormat would freeze the UI language.")]
-    private ConnectionInfo GetConnectionInfoFromXml(XmlElement xmlnode, XmlConnectionsDecryptor decryptor)
+    /// <summary>
+    /// A cipher, mode or key derivation name on the root, or <paramref name="absent"/> when the
+    /// attribute is not there.
+    /// </summary>
+    /// <remarks>
+    /// Unlike <see cref="ReadEnumAttribute{TEnum}"/>, which keeps a connection's value when one
+    /// of its settings is malformed, an unknown name fails the load: reading a file with the
+    /// wrong cipher is not a proportionate fallback, and in 2.9 it presented as a password
+    /// prompt that could never succeed.
+    /// </remarks>
+    /// <exception cref="UnknownEncryptionNameException">The name is present and unknown.</exception>
+    private TEnum ReadEncryptionName<TEnum>(XmlNode node, string name, TEnum absent) where TEnum : struct, Enum
     {
-        string? connectionId = xmlnode.Attributes["Id"]?.Value;
+        return TryReadAttribute(node, name, out string? declared)
+            ? EncryptionNames.Parse<TEnum>(name, declared)
+            : absent;
+    }
+
+    private ConnectionInfo GetConnectionInfoFromXml(
+        XmlElement xmlnode,
+        IConnectionsFileCryptography fileCryptography)
+    {
+        string? connectionId = _import ? null : xmlnode.Attributes["Id"]?.Value;
         if (string.IsNullOrWhiteSpace(connectionId))
         {
             connectionId = Guid.NewGuid().ToString();
@@ -469,7 +850,7 @@ public class XmlConnectionsDeserializer
             // either fail authentication or overwrite a real password with an empty one.
             if (TryReadAttribute(xmlnode, "Password", out string? encryptedPassword))
             {
-                connectionInfo.Password = decryptor.Decrypt(encryptedPassword);
+                connectionInfo.Password = fileCryptography.DecryptValue("Password", encryptedPassword);
             }
 
             connectionInfo.Domain = ReadAttribute(xmlnode, "Domain", connectionInfo.Domain);
@@ -514,7 +895,6 @@ public class XmlConnectionsDeserializer
             inheritance.DisplayWallpaper = ReadBoolAttribute(
                 xmlnode, "InheritDisplayWallpaper", inheritance.DisplayWallpaper);
             inheritance.Icon = ReadBoolAttribute(xmlnode, "InheritIcon", inheritance.Icon);
-            inheritance.Panel = ReadBoolAttribute(xmlnode, "InheritPanel", inheritance.Panel);
             inheritance.Port = ReadBoolAttribute(xmlnode, "InheritPort", inheritance.Port);
             inheritance.Protocol = ReadBoolAttribute(xmlnode, "InheritProtocol", inheritance.Protocol);
             inheritance.PuttySession = ReadBoolAttribute(xmlnode, "InheritPuttySession", inheritance.PuttySession);
@@ -543,7 +923,6 @@ public class XmlConnectionsDeserializer
             connectionInfo.Inheritance.Username = ReadBoolAttribute(
                 xmlnode, "InheritUsername", connectionInfo.Inheritance.Username);
             connectionInfo.Icon = ReadAttribute(xmlnode, "Icon", connectionInfo.Icon);
-            connectionInfo.Panel = ReadAttribute(xmlnode, "Panel", connectionInfo.Panel);
 
             connectionInfo.PleaseConnect = ReadBoolAttribute(xmlnode, "Connected", connectionInfo.PleaseConnect);
 
@@ -551,10 +930,6 @@ public class XmlConnectionsDeserializer
                 xmlnode, "RDPAuthenticationLevel", connectionInfo.RDPAuthenticationLevel);
             connectionInfo.Inheritance.RDPAuthenticationLevel = ReadBoolAttribute(
                 xmlnode, "InheritRDPAuthenticationLevel", connectionInfo.Inheritance.RDPAuthenticationLevel);
-
-            connectionInfo.MacAddress = ReadAttribute(xmlnode, "MacAddress", connectionInfo.MacAddress);
-            connectionInfo.Inheritance.MacAddress = ReadBoolAttribute(
-                xmlnode, "InheritMacAddress", connectionInfo.Inheritance.MacAddress);
 
             connectionInfo.UserField = ReadAttribute(xmlnode, "UserField", connectionInfo.UserField);
             connectionInfo.Inheritance.UserField = ReadBoolAttribute(
@@ -571,7 +946,8 @@ public class XmlConnectionsDeserializer
                 xmlnode, "RDGatewayUsername", connectionInfo.RDGatewayUsername);
             if (TryReadAttribute(xmlnode, "RDGatewayPassword", out string? encryptedGatewayPassword))
             {
-                connectionInfo.RDGatewayPassword = decryptor.Decrypt(encryptedGatewayPassword);
+                connectionInfo.RDGatewayPassword =
+                    fileCryptography.DecryptValue("RDGatewayPassword", encryptedGatewayPassword);
             }
 
             connectionInfo.RDGatewayDomain = ReadAttribute(xmlnode, "RDGatewayDomain", connectionInfo.RDGatewayDomain);
@@ -630,15 +1006,46 @@ public class XmlConnectionsDeserializer
         }
         catch (Exception ex)
         {
-            Runtime.MessageCollector.AddMessage(
-                MessageClass.ErrorMsg,
-                string.Format(
-                    CultureInfo.CurrentCulture,
-                    Language.strGetConnectionInfoFromXmlFailed,
-                    connectionInfo.Name,
-                    _connectionFileName,
-                    ex.Message));
+            // Never keep a half-read connection. Every setting after the failure would load at
+            // its default, a decryption failure leaving even the password empty, and the next
+            // save would write it that way over the original (#204). Failing the load saves
+            // nothing, so the file and its backups stay as they are.
+            string file = string.IsNullOrEmpty(_connectionFileName)
+                ? "the connections file"
+                : $"\"{_connectionFileName}\"";
+            throw new InvalidDataException(
+                $"The connection {DescribeNode(xmlnode)} in {file} could not be read, so nothing was loaded "
+                + "from the file. The file was not changed.",
+                ex);
         }
         return connectionInfo;
+    }
+
+    /// <summary>
+    /// The node's name in quotes, or, when it has none, its position among its parent's nodes:
+    /// a name read back as the constructor default would point at the wrong connection.
+    /// </summary>
+    private static string DescribeNode(XmlElement node)
+    {
+        string? name = node.Attributes["Name"]?.Value;
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            return $"\"{name}\"";
+        }
+
+        int position = 1;
+        for (XmlNode? sibling = node.PreviousSibling; sibling != null; sibling = sibling.PreviousSibling)
+        {
+            if (sibling is XmlElement)
+            {
+                position++;
+            }
+        }
+
+        string parent = node.ParentNode is XmlElement parentElement
+                        && parentElement != node.OwnerDocument.DocumentElement
+            ? $"in {DescribeNode(parentElement)}"
+            : "at the top level";
+        return $"number {position} {parent}";
     }
 }

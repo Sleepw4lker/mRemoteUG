@@ -1,10 +1,8 @@
-using mRemoteUG.Tools.Cmdline;
-
 namespace mRemoteUG.Tools;
 
 public class PuttyProcessController : ProcessController
 {
-    public bool Start(CommandLineArguments? arguments = null)
+    public bool Start(IEnumerable<string>? arguments = null)
     {
         return Start(PuttyPathProvider.ResolvedPath, arguments);
     }

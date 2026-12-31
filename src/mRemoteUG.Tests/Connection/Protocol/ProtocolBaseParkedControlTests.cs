@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using mRemoteUG.App;
 using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.UI.Window;
 
 using NUnit.Framework;
@@ -65,7 +66,7 @@ public class ProtocolBaseParkedControlTests
     [SetUp]
     public void Setup()
     {
-        _window = new ConnectionWindow("parking panel");
+        _window = new ConnectionWindow();
         _window.Show();
     }
 
@@ -87,7 +88,7 @@ public class ProtocolBaseParkedControlTests
         ApplicationLifecycle.IsShuttingDown = true;
 
         protocol.Close();
-        Pump();
+        MessagePump.UntilIdle();
 
         AssertParked(control);
     }
@@ -99,7 +100,7 @@ public class ProtocolBaseParkedControlTests
         Control control = protocol.HostedControl;
 
         protocol.Close();
-        Pump();
+        MessagePump.UntilIdle();
 
         AssertParked(control);
     }
@@ -113,7 +114,7 @@ public class ProtocolBaseParkedControlTests
         Control control = protocol.HostedControl;
 
         protocol.Close();
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.Multiple(() =>
         {
@@ -145,7 +146,7 @@ public class ProtocolBaseParkedControlTests
     private StubbornProtocol HostAProtocol(bool canBeDisposed)
     {
         var connectionInfo = new ConnectionInfo { Name = "server1" };
-        TabPage tabPage = _window.AddConnectionTab(connectionInfo)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(connectionInfo)
             ?? throw new AssertionException("AddConnectionTab returned no tab page.");
 
         var protocol = new StubbornProtocol(canBeDisposed);
@@ -153,14 +154,5 @@ public class ProtocolBaseParkedControlTests
         protocol.InterfaceControl = _interfaceControl;
         Assert.That(protocol.Initialize(), Is.True, "ProtocolBase.Initialize() failed.");
         return protocol;
-    }
-
-    private static void Pump()
-    {
-        for (int i = 0; i < 40; i++)
-        {
-            Application.DoEvents();
-            Thread.Sleep(5);
-        }
     }
 }

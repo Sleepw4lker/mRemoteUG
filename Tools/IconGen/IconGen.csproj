@@ -19,6 +19,8 @@
          number. Nothing reads it: this tool never ships. -->
     <GitVersioning>false</GitVersioning>
     <Version>1.0.0</Version>
+    <!-- Lets Directory.Packages.props raise a package that only another package asks for (#505). -->
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
 
   <ItemGroup>

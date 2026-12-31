@@ -30,7 +30,6 @@ namespace mRemoteUG.UI.Forms.OptionsPages
 		[System.Diagnostics.DebuggerStepThrough()]
         private void InitializeComponent()
 		{
-            this.chkAutomaticReconnect = new System.Windows.Forms.CheckBox();
             this.chkLoadBalanceInfoUseUtf8 = new System.Windows.Forms.CheckBox();
             this.lblPuttyExecutable = new System.Windows.Forms.Label();
             this.txtPuttyPath = new System.Windows.Forms.TextBox();
@@ -43,48 +42,38 @@ namespace mRemoteUG.UI.Forms.OptionsPages
             ((System.ComponentModel.ISupportInitialize)(this.numPuttyWaitTime)).BeginInit();
             this.SuspendLayout();
             //
-            // chkAutomaticReconnect
-            //
-            this.chkAutomaticReconnect.AutoSize = true;
-            this.chkAutomaticReconnect.Location = new System.Drawing.Point(3, 3);
-            this.chkAutomaticReconnect.Name = "chkAutomaticReconnect";
-            this.chkAutomaticReconnect.Size = new System.Drawing.Size(399, 17);
-            this.chkAutomaticReconnect.TabIndex = 0;
-            this.chkAutomaticReconnect.Text = "Automatically try to reconnect when disconnected from server (RDP only)";
-            this.chkAutomaticReconnect.UseVisualStyleBackColor = true;
-            //
             // chkLoadBalanceInfoUseUtf8
             //
             this.chkLoadBalanceInfoUseUtf8.AutoSize = true;
-            this.chkLoadBalanceInfoUseUtf8.Location = new System.Drawing.Point(3, 26);
+            this.chkLoadBalanceInfoUseUtf8.Location = new System.Drawing.Point(3, 3);
             this.chkLoadBalanceInfoUseUtf8.Name = "chkLoadBalanceInfoUseUtf8";
             this.chkLoadBalanceInfoUseUtf8.Size = new System.Drawing.Size(304, 17);
-            this.chkLoadBalanceInfoUseUtf8.TabIndex = 1;
+            this.chkLoadBalanceInfoUseUtf8.TabIndex = 0;
             this.chkLoadBalanceInfoUseUtf8.Text = "Use UTF8 encoding for RDP Load Balance Info property";
             this.chkLoadBalanceInfoUseUtf8.UseVisualStyleBackColor = true;
             //
             // lblPuttyExecutable
             //
             this.lblPuttyExecutable.AutoSize = true;
-            this.lblPuttyExecutable.Location = new System.Drawing.Point(3, 62);
+            this.lblPuttyExecutable.Location = new System.Drawing.Point(3, 39);
             this.lblPuttyExecutable.Name = "lblPuttyExecutable";
             this.lblPuttyExecutable.Size = new System.Drawing.Size(101, 13);
-            this.lblPuttyExecutable.TabIndex = 2;
+            this.lblPuttyExecutable.TabIndex = 1;
             this.lblPuttyExecutable.Text = "PuTTY executable:";
             //
             // txtPuttyPath
             //
-            this.txtPuttyPath.Location = new System.Drawing.Point(6, 78);
+            this.txtPuttyPath.Location = new System.Drawing.Point(6, 55);
             this.txtPuttyPath.Name = "txtPuttyPath";
             this.txtPuttyPath.Size = new System.Drawing.Size(396, 20);
-            this.txtPuttyPath.TabIndex = 3;
+            this.txtPuttyPath.TabIndex = 2;
             //
             // btnBrowsePuttyPath
             //
-            this.btnBrowsePuttyPath.Location = new System.Drawing.Point(408, 76);
+            this.btnBrowsePuttyPath.Location = new System.Drawing.Point(408, 53);
             this.btnBrowsePuttyPath.Name = "btnBrowsePuttyPath";
             this.btnBrowsePuttyPath.Size = new System.Drawing.Size(30, 23);
-            this.btnBrowsePuttyPath.TabIndex = 4;
+            this.btnBrowsePuttyPath.TabIndex = 3;
             this.btnBrowsePuttyPath.Text = "...";
             this.btnBrowsePuttyPath.UseVisualStyleBackColor = true;
             //
@@ -92,10 +81,10 @@ namespace mRemoteUG.UI.Forms.OptionsPages
             //
             this.btnLaunchPutty.Image = global::mRemoteUG.Resources.PuttyConfig;
             this.btnLaunchPutty.ImageAlign = System.Drawing.ContentAlignment.MiddleLeft;
-            this.btnLaunchPutty.Location = new System.Drawing.Point(444, 76);
+            this.btnLaunchPutty.Location = new System.Drawing.Point(444, 53);
             this.btnLaunchPutty.Name = "btnLaunchPutty";
             this.btnLaunchPutty.Size = new System.Drawing.Size(130, 23);
-            this.btnLaunchPutty.TabIndex = 5;
+            this.btnLaunchPutty.TabIndex = 4;
             this.btnLaunchPutty.Text = "Launch PuTTY";
             this.btnLaunchPutty.TextAlign = System.Drawing.ContentAlignment.MiddleRight;
             this.btnLaunchPutty.UseVisualStyleBackColor = true;
@@ -103,32 +92,32 @@ namespace mRemoteUG.UI.Forms.OptionsPages
             // lblPuttyStatus
             //
             this.lblPuttyStatus.AutoSize = true;
-            this.lblPuttyStatus.Location = new System.Drawing.Point(3, 104);
+            this.lblPuttyStatus.Location = new System.Drawing.Point(3, 81);
             this.lblPuttyStatus.Name = "lblPuttyStatus";
             this.lblPuttyStatus.Size = new System.Drawing.Size(0, 13);
-            this.lblPuttyStatus.TabIndex = 6;
+            this.lblPuttyStatus.TabIndex = 5;
             //
             // lblConfigurePuttySessions
             //
             this.lblConfigurePuttySessions.AutoSize = true;
-            this.lblConfigurePuttySessions.Location = new System.Drawing.Point(3, 127);
+            this.lblConfigurePuttySessions.Location = new System.Drawing.Point(3, 104);
             this.lblConfigurePuttySessions.Name = "lblConfigurePuttySessions";
             this.lblConfigurePuttySessions.Size = new System.Drawing.Size(300, 13);
-            this.lblConfigurePuttySessions.TabIndex = 7;
+            this.lblConfigurePuttySessions.TabIndex = 6;
             this.lblConfigurePuttySessions.Text = "Use the button above to create and configure PuTTY sessions.";
             //
             // lblPuttyWaitTime
             //
             this.lblPuttyWaitTime.AutoSize = true;
-            this.lblPuttyWaitTime.Location = new System.Drawing.Point(3, 160);
+            this.lblPuttyWaitTime.Location = new System.Drawing.Point(3, 137);
             this.lblPuttyWaitTime.Name = "lblPuttyWaitTime";
             this.lblPuttyWaitTime.Size = new System.Drawing.Size(180, 13);
-            this.lblPuttyWaitTime.TabIndex = 8;
+            this.lblPuttyWaitTime.TabIndex = 7;
             this.lblPuttyWaitTime.Text = "Maximum PuTTY wait time (seconds):";
             //
             // numPuttyWaitTime
             //
-            this.numPuttyWaitTime.Location = new System.Drawing.Point(6, 176);
+            this.numPuttyWaitTime.Location = new System.Drawing.Point(6, 153);
             this.numPuttyWaitTime.Maximum = new decimal(new int[] {
             60,
             0,
@@ -141,7 +130,7 @@ namespace mRemoteUG.UI.Forms.OptionsPages
             0});
             this.numPuttyWaitTime.Name = "numPuttyWaitTime";
             this.numPuttyWaitTime.Size = new System.Drawing.Size(60, 20);
-            this.numPuttyWaitTime.TabIndex = 9;
+            this.numPuttyWaitTime.TabIndex = 8;
             this.numPuttyWaitTime.Value = new decimal(new int[] {
             5,
             0,
@@ -152,7 +141,6 @@ namespace mRemoteUG.UI.Forms.OptionsPages
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.Controls.Add(this.chkAutomaticReconnect);
             this.Controls.Add(this.chkLoadBalanceInfoUseUtf8);
             this.Controls.Add(this.lblPuttyExecutable);
             this.Controls.Add(this.txtPuttyPath);
@@ -169,7 +157,6 @@ namespace mRemoteUG.UI.Forms.OptionsPages
             this.PerformLayout();
 
 		}
-		internal System.Windows.Forms.CheckBox chkAutomaticReconnect;
         private System.Windows.Forms.CheckBox chkLoadBalanceInfoUseUtf8;
         private System.Windows.Forms.Label lblPuttyExecutable;
         private System.Windows.Forms.TextBox txtPuttyPath;

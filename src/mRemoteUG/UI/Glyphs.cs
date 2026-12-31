@@ -20,7 +20,7 @@ namespace mRemoteUG.UI;
 /// <para>
 /// Connection icons are stored and named the same way and go through the same cache by way of
 /// <see cref="FromStem"/>. That is what lets one DPI pass re-pick an icon-picker menu item and
-/// a File menu item with the same code, neither side knowing about the other.
+/// a main menu item with the same code, neither side knowing about the other.
 /// </para>
 /// </remarks>
 internal static class Glyphs
@@ -47,7 +47,7 @@ internal static class Glyphs
     /// first use can never be stale.
     /// <para>
     /// Artwork lands on two different backgrounds: <c>Control</c> for menus and toolbars,
-    /// <c>Window</c> for the connection tree and the notifications list, whose foregrounds are
+    /// <c>Window</c> for the connection tree, whose foregrounds are
     /// <c>ControlText</c> and <c>WindowText</c>. Those are <em>not</em> the same value -
     /// measured in dark mode on Windows 11, ControlText is pure white and WindowText is
     /// FFF0F0F0. One tint is used anyway, because a gap of 15/255 on one channel is not

@@ -15,6 +15,7 @@ public partial class ConnectionTree
 {
     private bool _useFiltering;
     private IConnectionTreeNodeFilter? _modelFilter;
+    private bool _filterRefreshPending;
 
     /// <summary>
     /// Master switch for filtering, driven by the UseFilterSearch setting.
@@ -85,6 +86,49 @@ public partial class ConnectionTree
     public void UpdateFiltering()
     {
         RebuildAll(true);
+    }
+
+    /// <summary>
+    /// Re-applies the filter once the current message has been handled, for a rename made
+    /// in the tree. Rebuilding from inside TVN_ENDLABELEDIT would destroy the node the native
+    /// control is still finishing the edit of, and a rename raises up to two property changes
+    /// before the label edit asks again; queued requests give one rebuild (#385).
+    /// </summary>
+    private void PostFilterRefresh()
+    {
+        if (!IsFiltering || _filterRefreshPending)
+        {
+            return;
+        }
+
+        if (!IsHandleCreated)
+        {
+            UpdateFiltering();
+            return;
+        }
+
+        _filterRefreshPending = true;
+        BeginInvoke((Delegate)new Action(RunPostedFilterRefresh));
+    }
+
+    private void RunPostedFilterRefresh()
+    {
+        _filterRefreshPending = false;
+        if (IsDisposed || !IsFiltering)
+        {
+            return;
+        }
+
+        UpdateFiltering();
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        // Whether a queued callback outlives the handle is WinForms' business; at worst
+        // forgetting it here costs one extra rebuild, where keeping the flag could block
+        // every later refresh.
+        _filterRefreshPending = false;
+        base.OnHandleDestroyed(e);
     }
 
     /// <summary>

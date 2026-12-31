@@ -11,16 +11,17 @@ namespace mRemoteUG.Config.Serializers.Xml;
 
 public class XmlConnectionsSerializer : ISerializer<ConnectionTreeModel, string>, ISerializer<ConnectionInfo, string>
 {
-    private readonly ICryptographyProvider _cryptographyProvider;
+    private readonly IConnectionsFileCryptography _fileCryptography;
     private readonly ISerializer<ConnectionInfo, XElement> _connectionNodeSerializer;
 
-    public bool UseFullEncryption { get; set; }
-
+    /// <param name="fileCryptography">The file's cryptography; its profile says whether the
+    /// whole document is encrypted.</param>
+    /// <param name="connectionNodeSerializer">Writes each connection.</param>
     public XmlConnectionsSerializer(
-        ICryptographyProvider cryptographyProvider,
+        IConnectionsFileCryptography fileCryptography,
         ISerializer<ConnectionInfo, XElement> connectionNodeSerializer)
     {
-        _cryptographyProvider = cryptographyProvider;
+        _fileCryptography = fileCryptography;
         _connectionNodeSerializer = connectionNodeSerializer;
     }
 
@@ -38,8 +39,8 @@ public class XmlConnectionsSerializer : ISerializer<ConnectionTreeModel, string>
     private string SerializeConnectionsData(ConnectionInfo serializationTarget)
     {
         // No catch: an empty document returned on failure would be written over the connections file.
-        var documentCompiler = new XmlConnectionsDocumentCompiler(_cryptographyProvider, _connectionNodeSerializer);
-        XDocument xmlDocument = documentCompiler.CompileDocument(serializationTarget, UseFullEncryption);
+        var documentCompiler = new XmlConnectionsDocumentCompiler(_fileCryptography, _connectionNodeSerializer);
+        XDocument xmlDocument = documentCompiler.CompileDocument(serializationTarget);
         return WriteXmlToString(xmlDocument);
     }
 

@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using mRemoteUG.App;
 using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol.SSH;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.UI.Window;
 
 using NUnit.Framework;
@@ -55,7 +56,7 @@ public class PuttyBaseFollowsItsTabTests
             Opacity = 0,
             ShowInTaskbar = false,
         };
-        _window = new ConnectionWindow("putty follows its tab")
+        _window = new ConnectionWindow()
         {
             TopLevel = false,
             FormBorderStyle = FormBorderStyle.None,
@@ -66,7 +67,7 @@ public class PuttyBaseFollowsItsTabTests
         _window.Show();
 
         var connectionInfo = new ConnectionInfo { Name = "server3", Hostname = "127.0.0.4" };
-        TabPage tabPage = _window.AddConnectionTab(connectionInfo)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(connectionInfo)
                           ?? throw new AssertionException("AddConnectionTab returned no tab page.");
         _protocol = new ProtocolSSH2();
         _interfaceControl = new InterfaceControl(tabPage, _protocol, connectionInfo);
@@ -83,7 +84,7 @@ public class PuttyBaseFollowsItsTabTests
         });
         _protocol.PuttyHandle = _standInPuttyWindow.Handle;
         _protocol.Resize(this, EventArgs.Empty);
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.That(PuttySize(), Is.EqualTo(_interfaceControl.Size),
                     "The first Resize did not size the stand-in window, so nothing below means anything.");
@@ -102,8 +103,8 @@ public class PuttyBaseFollowsItsTabTests
         Size windowBefore = _window.Size;
         Size panelBefore = _interfaceControl.Size;
 
-        RescaleTheTabStripAsTheDpiFollowUpDoes();
-        Pump();
+        ShrinkThePageButNotItsWindow();
+        MessagePump.UntilIdle();
 
         Assert.Multiple(() =>
         {
@@ -125,11 +126,11 @@ public class PuttyBaseFollowsItsTabTests
         // A drag of the main window across monitors: the DPI change, and so the tab strip
         // re-measure, happens between ResizeBegin and ResizeEnd.
         _protocol.ResizeBegin(this, EventArgs.Empty);
-        RescaleTheTabStripAsTheDpiFollowUpDoes();
-        Pump();
+        ShrinkThePageButNotItsWindow();
+        MessagePump.UntilIdle();
         Size puttyDuringDrag = PuttySize();
         _protocol.ResizeEnd(this, EventArgs.Empty);
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.Multiple(() =>
         {
@@ -142,13 +143,13 @@ public class PuttyBaseFollowsItsTabTests
     }
 
     /// <summary>
-    /// What the DPI follow-up does to a connection window: a larger font, then the tab strip
-    /// re-measured for the new DPI, as FrmMain does once the change has settled.
+    /// What the DPI follow-up does to a connection window: a larger font; and a page that
+    /// loses a few pixels while its window keeps its size, as it did when the Tabs were in it.
     /// </summary>
-    private void RescaleTheTabStripAsTheDpiFollowUpDoes()
+    private void ShrinkThePageButNotItsWindow()
     {
         _host.Font = new Font("Segoe UI", 12f);
-        _window.RefreshTabMetrics(192);
+        _window.Pages.Padding = new Padding(0, 12, 0, 0);
     }
 
     private const int WS_CHILD = 0x40000000;
@@ -159,14 +160,5 @@ public class PuttyBaseFollowsItsTabTests
         Assert.That(NativeMethods.GetWindowRect(_standInPuttyWindow.Handle, out NativeMethods.RECT rect), Is.True,
                     "GetWindowRect failed on the stand-in PuTTY window.");
         return new Size(rect.right - rect.left, rect.bottom - rect.top);
-    }
-
-    private static void Pump()
-    {
-        for (int i = 0; i < 40; i++)
-        {
-            Application.DoEvents();
-            Thread.Sleep(5);
-        }
     }
 }

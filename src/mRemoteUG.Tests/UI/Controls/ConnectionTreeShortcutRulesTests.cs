@@ -102,6 +102,17 @@ public class ConnectionTreeShortcutRulesTests
         AssertShortcutItemsEnabled(true);
     }
 
+    // Before a connections file has loaded nothing can be selected, and Move Up with nothing
+    // selected would throw.
+    [Test]
+    public void BeforeAnyConnectionsLoadEveryShortcutItemIsDisabled()
+    {
+        _connectionTree.Dispose();
+        _connectionTree = new ConnectionTree();
+
+        AssertShortcutItemsEnabled(false);
+    }
+
     private void AssertShortcutItemsEnabled(bool enabled)
     {
         Assert.Multiple(() =>

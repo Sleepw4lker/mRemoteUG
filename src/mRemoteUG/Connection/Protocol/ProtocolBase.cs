@@ -29,7 +29,6 @@ public abstract class ProtocolBase
     private ConnectedHandler? _connectedEvent;
     private DisconnectedHandler? _disconnectedEvent;
     private ErrorOccuredHandler? _errorOccuredEvent;
-    private ClosingHandler? _closingEvent;
     private ClosedHandler? _closedEvent;
     #endregion
 
@@ -106,6 +105,15 @@ public abstract class ProtocolBase
     /// there is no UI to marshal to and running inline is correct).
     /// </summary>
     private bool OnUiThread => _uiThreadInvoker == null || _uiThreadInvoker.OnUiThread;
+
+    /// <summary><see cref="OnUiThread"/>, for a protocol checking that posted work arrived there.</summary>
+    protected bool IsOnUiThread => OnUiThread;
+
+    /// <summary>
+    /// True once <see cref="Close"/> has been called, from any thread. Set before the teardown
+    /// runs or is posted, so work that reaches the UI thread after it can tell it must not start.
+    /// </summary>
+    protected bool CloseHasStarted => Volatile.Read(ref _closeStarted) != 0;
 
     /// <summary>
     /// Queues <paramref name="action"/> on the UI thread and returns immediately. Use this to
@@ -247,7 +255,12 @@ public abstract class ProtocolBase
 
     public ConnectionInfo.Force Force { get; set; }
 
-    public System.Timers.Timer TmrReconnect { get; } = new System.Timers.Timer(2000);
+    /// <summary>
+    /// The reconnect check's timer. Single-shot: each check re-arms it when it is done, so two
+    /// checks never run at once and none starts after the teardown (ADR-0054). Whoever starts it
+    /// sets its interval.
+    /// </summary>
+    public System.Timers.Timer TmrReconnect { get; } = new System.Timers.Timer() { AutoReset = false };
     protected ReconnectGroup? ActiveReconnectGroup { get; private set; }
 
     protected ProtocolBase(string name)
@@ -335,7 +348,11 @@ public abstract class ProtocolBase
         }
         catch (Exception ex)
         {
-            Runtime.MessageCollector.AddExceptionMessage("Couldn't SetProps (Connection.Protocol.Base)", ex);
+            Runtime.MessageCollector.AddExceptionMessage(
+                "Couldn't SetProps (Connection.Protocol.Base)",
+                ex,
+                MessageBoxKind.UserAction,
+                InterfaceControl is { } shown ? ConnectionInitiator.OpenFailedHeading(shown.Info) : null);
             return false;
         }
     }
@@ -476,9 +493,8 @@ public abstract class ProtocolBase
             try
             {
                 // Same reason as the timer above, and it is a timer too: ReconnectGroup runs a
-                // 200 ms animation. It is a child of the hosted control, so on the parked path
-                // the control's own dispose is up to two minutes away and the ticks carry on
-                // until then. Stop it here, while the control is still alive and parented.
+                // 200 ms animation. Stop it here, before the hosted control is parked or
+                // disposed and before Closed takes the Tab away.
                 ReplaceReconnectGroup(null);
             }
             catch (Exception ex)
@@ -602,7 +618,7 @@ public abstract class ProtocolBase
 
             // The one line a default log keeps for a close. Everything above it is Debug.
             Runtime.MessageCollector?.AddMessage(MessageClass.InformationMsg,
-                $"Close [{SessionLabel}] completed in {stopwatch.ElapsedMilliseconds} ms", true);
+                $"Close [{SessionLabel}] completed in {stopwatch.ElapsedMilliseconds} ms");
         }
     }
 
@@ -673,7 +689,7 @@ public abstract class ProtocolBase
     protected void LogClose(string message)
     {
         Runtime.MessageCollector?.AddMessage(MessageClass.DebugMsg,
-            $"Close [{SessionLabel}] {message}", true);
+            $"Close [{SessionLabel}] {message}");
     }
 
     /// <summary>
@@ -736,25 +752,11 @@ public abstract class ProtocolBase
         remove { _errorOccuredEvent = (ErrorOccuredHandler?)Delegate.Remove(_errorOccuredEvent, value); }
     }
 
-    public delegate void ClosingHandler(object sender);
-    public event ClosingHandler Closing
-    {
-        add { _closingEvent = (ClosingHandler?)Delegate.Combine(_closingEvent, value); }
-        remove { _closingEvent = (ClosingHandler?)Delegate.Remove(_closingEvent, value); }
-    }
-
     public delegate void ClosedHandler(object sender);
     public event ClosedHandler Closed
     {
         add { _closedEvent = (ClosedHandler?)Delegate.Combine(_closedEvent, value); }
         remove { _closedEvent = (ClosedHandler?)Delegate.Remove(_closedEvent, value); }
-    }
-
-
-
-    protected void OnClosed(object sender)
-    {
-        _closedEvent?.Invoke(sender);
     }
 
     protected void OnConnecting(object sender)
@@ -788,8 +790,8 @@ public abstract class ProtocolBase
     /// </summary>
     /// <remarks>
     /// A flapping server raises OnDisconnected over and over, and each one used to build a fresh
-    /// group - a UserControl with a running 200 ms animation timer, parented onto the hosted
-    /// control - on top of the last. Only the successful-reconnect path ever disposed one, so the
+    /// group - a UserControl with a running 200 ms animation timer, parented onto the session's
+    /// panel - on top of the last. Only the successful-reconnect path ever disposed one, so the
     /// rest stacked up with their timers still ticking.
     /// </remarks>
     protected void ReplaceReconnectGroup(ReconnectGroup? next)

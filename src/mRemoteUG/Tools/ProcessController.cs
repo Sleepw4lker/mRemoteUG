@@ -1,20 +1,21 @@
 using System.Diagnostics;
 
-using mRemoteUG.Tools.Cmdline;
-
 namespace mRemoteUG.Tools;
 
 public class ProcessController : IDisposable
 {
     private readonly Process _process = new Process();
 
-    public bool Start(string fileName, CommandLineArguments? arguments = null)
+    public bool Start(string fileName, IEnumerable<string>? arguments = null)
     {
         _process.StartInfo.UseShellExecute = false;
         _process.StartInfo.FileName = fileName;
         if (arguments != null)
         {
-            _process.StartInfo.Arguments = arguments.ToString();
+            foreach (string argument in arguments)
+            {
+                _process.StartInfo.ArgumentList.Add(argument);
+            }
         }
 
         return _process.Start();

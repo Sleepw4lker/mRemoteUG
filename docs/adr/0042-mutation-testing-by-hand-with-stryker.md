@@ -35,6 +35,9 @@ Generated code (`*.Designer.cs`, `*.g.cs`) and `App/NativeMethods.cs` are not mu
 custom action is not referenced at all: it is tiny, targets .NET Framework 4.7.2 and runs inside
 msiexec.
 
+Amended (#440): log, message, layout and painting calls are left out by `ignore-methods`, and the
+survivors accepted in UI code are listed in `docs/conventions/csharp.md`, "Mutation testing".
+
 ## Alternatives considered
 
 - **A job in `build.yml`.** Every push would wait hours for it, and the signing and release steps

@@ -1,0 +1,230 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Connections file format 3.0 (ADR-0051). Same XML namespace as 2.9 (ADR-0024). The root holds
+  its key slots first, then either the connections (per-value encryption) or one EncryptedContent
+  element (full-file encryption). The KDF count and the Protected marker of 2.9 belong to the key
+  slot in 3.0. The connection element is unchanged from 2.9.
+-->
+<xs:schema id="mremoteng_confcons_v3_0"
+    targetNamespace="http://mremoteng.org"
+    xmlns="http://mremoteng.org"
+    xmlns:mrng="http://mremoteng.org"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    elementFormDefault="unqualified"
+>
+
+
+  <xs:element name="Connections">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="KeySlot" type="mrng:keyslot" minOccurs="1" maxOccurs="unbounded" />
+        <xs:choice>
+          <xs:element name="Node" type="mrng:connectioninfo" minOccurs="0" maxOccurs="unbounded" />
+          <xs:element name="EncryptedContent" type="mrng:base64" />
+        </xs:choice>
+      </xs:sequence>
+      <xs:attribute name="Name" type="xs:string" use="required" />
+      <xs:attribute name="Export" type="xs:boolean" use="required" />
+      <xs:attribute name="EncryptionEngine" type="mrng:cipherengine" use="required" />
+      <xs:attribute name="BlockCipherMode" type="mrng:ciphermode" use="required" />
+      <xs:attribute name="FullFileEncryption" type="xs:boolean" use="required" />
+      <xs:attribute name="ConfVersion" type="mrng:confversion" use="required" />
+      <!-- HMAC-SHA256 over the root's attributes and the key slots (ADR-0053). -->
+      <xs:attribute name="HeaderMac" type="mrng:base64" use="required" />
+    </xs:complexType>
+  </xs:element>
+
+  <!-- One key slot: it wraps the file key, and any one slot opens the file. -->
+  <xs:complexType name="keyslot">
+    <xs:attribute name="Type" type="mrng:keyslottype" use="required" />
+    <xs:attribute name="Kdf" type="mrng:kdf" use="optional" />
+    <xs:attribute name="Iterations" type="mrng:iterations" use="optional" />
+    <xs:attribute name="Salt" type="mrng:base64" use="optional" />
+    <!-- certificate and certificate+password only (ADR-0056). -->
+    <xs:attribute name="Method" type="mrng:certificatekeymethod" use="optional" />
+    <xs:attribute name="Thumbprint" type="xs:string" use="optional" />
+    <xs:attribute name="Subject" type="xs:string" use="optional" />
+    <xs:attribute name="Certificate" type="mrng:base64" use="optional" />
+    <xs:attribute name="KeyExchange" type="mrng:base64" use="optional" />
+    <xs:attribute name="WrappedKey" type="mrng:base64" use="required" />
+  </xs:complexType>
+
+  <!-- mlkem-hybrid is reserved by name (ADR-0051): this build refuses a file that has one. -->
+  <xs:simpleType name="keyslottype">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="password" />
+      <xs:enumeration value="obfuscated" />
+      <xs:enumeration value="certificate" />
+      <xs:enumeration value="certificate+password" />
+      <xs:enumeration value="mlkem-hybrid" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="certificatekeymethod">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="RSA-OAEP-SHA256" />
+      <xs:enumeration value="RSA-OAEP-SHA1" />
+      <xs:enumeration value="ECDH-P256" />
+      <xs:enumeration value="ECDH-P384" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="kdf">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Pbkdf2HmacSha512" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- The range a file is read with; a new slot is written from 100000 to 2000000. -->
+  <xs:simpleType name="iterations">
+    <xs:restriction base="xs:int">
+      <xs:minInclusive value="100000" />
+      <xs:maxInclusive value="10000000" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="base64">
+    <xs:restriction base="xs:base64Binary" />
+  </xs:simpleType>
+
+  <xs:simpleType name="cipherengine">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="AES" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="ciphermode">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="GCM" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="confversion">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="3.0" />
+    </xs:restriction>
+  </xs:simpleType>
+
+
+  <xs:complexType name="connectioninfo">
+    <xs:sequence minOccurs="0" maxOccurs="unbounded">
+      <xs:element name="Node" type="mrng:connectioninfo" />
+    </xs:sequence>
+    <xs:attribute name="Name" type="xs:string" use="required" />
+    <xs:attribute name="Type" type="xs:string" use="required" />
+    <xs:attribute name="Expanded" type="xs:boolean" use="optional" />
+    <xs:attribute name="Descr" type="xs:string" use="required" />
+    <xs:attribute name="Icon" type="xs:string" use="required" />
+    <xs:attribute name="Panel" type="xs:string" use="optional" />
+    <xs:attribute name="Id" type="xs:string" use="required" />
+    <xs:attribute name="Username" type="xs:string" use="required" />
+    <xs:attribute name="Domain" type="xs:string" use="required" />
+    <xs:attribute name="Password" type="xs:string" use="required" />
+    <xs:attribute name="Hostname" type="xs:string" use="required" />
+    <xs:attribute name="Protocol" type="xs:string" use="required" />
+    <xs:attribute name="PuttySession" type="xs:string" use="optional" />
+    <xs:attribute name="Port" type="xs:int" use="required" />
+    <xs:attribute name="ConnectToConsole" type="xs:boolean" use="required" />
+    <xs:attribute name="UseCredSsp" type="xs:boolean" use="required" />
+    <xs:attribute name="RenderingEngine" type="xs:string" use="optional" />
+    <xs:attribute name="ICAEncryptionStrength" type="xs:string" use="optional" />
+    <xs:attribute name="RDPAuthenticationLevel" type="xs:string" use="required" />
+    <xs:attribute name="RDPMinutesToIdleTimeout" type="xs:int" use="required" />
+    <xs:attribute name="RDPAlertIdleTimeout" type="xs:boolean" use="required" />
+    <xs:attribute name="LoadBalanceInfo" type="xs:string" use="required" />
+    <xs:attribute name="Colors" type="xs:string" use="required" />
+    <xs:attribute name="Resolution" type="xs:string" use="required" />
+    <xs:attribute name="AutomaticResize" type="xs:boolean" use="required" />
+    <xs:attribute name="DisplayWallpaper" type="xs:boolean" use="required" />
+    <xs:attribute name="DisplayThemes" type="xs:boolean" use="required" />
+    <xs:attribute name="EnableFontSmoothing" type="xs:boolean" use="required" />
+    <xs:attribute name="EnableDesktopComposition" type="xs:boolean" use="required" />
+    <xs:attribute name="CacheBitmaps" type="xs:boolean" use="required" />
+    <xs:attribute name="RedirectDiskDrives" type="xs:boolean" use="required" />
+    <xs:attribute name="RedirectPorts" type="xs:boolean" use="required" />
+    <xs:attribute name="RedirectPrinters" type="xs:boolean" use="required" />
+    <xs:attribute name="RedirectSmartCards" type="xs:boolean" use="required" />
+    <xs:attribute name="RedirectClipboard" type="xs:boolean" use="optional" />
+    <xs:attribute name="RedirectSound" type="xs:string" use="required" />
+    <xs:attribute name="SoundQuality" type="xs:string" use="required" />
+    <xs:attribute name="RedirectKeys" type="xs:boolean" use="required" />
+    <xs:attribute name="Connected" type="xs:boolean" use="required" />
+    <xs:attribute name="PreExtApp" type="xs:string" use="optional" />
+    <xs:attribute name="PostExtApp" type="xs:string" use="optional" />
+    <xs:attribute name="MacAddress" type="xs:string" use="optional" />
+    <xs:attribute name="UserField" type="xs:string" use="required" />
+    <xs:attribute name="ExtApp" type="xs:string" use="optional" />
+    <xs:attribute name="VNCCompression" type="xs:string" use="optional" />
+    <xs:attribute name="VNCEncoding" type="xs:string" use="optional" />
+    <xs:attribute name="VNCAuthMode" type="xs:string" use="optional" />
+    <xs:attribute name="VNCProxyType" type="xs:string" use="optional" />
+    <xs:attribute name="VNCProxyIP" type="xs:string" use="optional" />
+    <xs:attribute name="VNCProxyPort" type="xs:int" use="optional" />
+    <xs:attribute name="VNCProxyUsername" type="xs:string" use="optional" />
+    <xs:attribute name="VNCProxyPassword" type="xs:string" use="optional" />
+    <xs:attribute name="VNCColors" type="xs:string" use="optional" />
+    <xs:attribute name="VNCSmartSizeMode" type="xs:string" use="optional" />
+    <xs:attribute name="VNCViewOnly" type="xs:boolean" use="optional" />
+    <xs:attribute name="RDGatewayUsageMethod" type="xs:string" use="required" />
+    <xs:attribute name="RDGatewayHostname" type="xs:string" use="required" />
+    <xs:attribute name="RDGatewayUseConnectionCredentials" type="xs:string" use="required" />
+    <xs:attribute name="RDGatewayUsername" type="xs:string" use="required" />
+    <xs:attribute name="RDGatewayPassword" type="xs:string" use="required" />
+    <xs:attribute name="RDGatewayDomain" type="xs:string" use="required" />
+    <xs:attribute name="InheritCacheBitmaps" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritColors" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritDescription" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritDisplayThemes" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritDisplayWallpaper" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritEnableFontSmoothing" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritEnableDesktopComposition" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritDomain" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritIcon" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritPanel" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritPassword" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritPort" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritProtocol" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritPuttySession" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRedirectDiskDrives" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRedirectKeys" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRedirectPorts" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRedirectPrinters" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRedirectSmartCards" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRedirectClipboard" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRedirectSound" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritSoundQuality" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritResolution" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritAutomaticResize" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritUseConsoleSession" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritUseCredSsp" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRenderingEngine" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritUsername" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritICAEncryptionStrength" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRDPAuthenticationLevel" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRDPMinutesToIdleTimeout" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRDPAlertIdleTimeout" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritLoadBalanceInfo" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritPreExtApp" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritPostExtApp" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritMacAddress" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritUserField" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritExtApp" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritVNCCompression" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritVNCEncoding" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritVNCAuthMode" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritVNCProxyType" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritVNCProxyIP" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritVNCProxyPort" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritVNCProxyUsername" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritVNCProxyPassword" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritVNCColors" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritVNCSmartSizeMode" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritVNCViewOnly" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRDGatewayUsageMethod" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRDGatewayHostname" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRDGatewayUseConnectionCredentials" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRDGatewayUsername" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRDGatewayPassword" type="xs:boolean" use="optional" />
+    <xs:attribute name="InheritRDGatewayDomain" type="xs:boolean" use="optional" />
+  </xs:complexType>
+</xs:schema>

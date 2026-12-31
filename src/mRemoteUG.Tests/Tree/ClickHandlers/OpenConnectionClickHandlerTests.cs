@@ -27,14 +27,22 @@ public class OpenConnectionClickHandlerTests
     {
         var connectionInfo = new ConnectionInfo();
         _clickHandler.Execute(connectionInfo);
-        _connectionInitiator.Received().OpenConnection(connectionInfo);
+        _connectionInitiator.Received().OpenConnection(connectionInfo, ConnectionInfo.Force.None);
+    }
+
+    [Test]
+    public void ConnectionOpenedTheWayTheHandlerWasMadeFor()
+    {
+        var connectionInfo = new ConnectionInfo();
+        new OpenConnectionClickHandler(_connectionInitiator, ConnectionInfo.Force.InBackground).Execute(connectionInfo);
+        _connectionInitiator.Received().OpenConnection(connectionInfo, ConnectionInfo.Force.InBackground);
     }
 
     [Test]
     public void DoesNothingWhenGivenContainerInfo()
     {
         _clickHandler.Execute(new ContainerInfo());
-        _connectionInitiator.DidNotReceiveWithAnyArgs().OpenConnection(new ConnectionInfo());
+        Assert.That(_connectionInitiator.ReceivedCalls(), Is.Empty);
     }
 
     [Test]

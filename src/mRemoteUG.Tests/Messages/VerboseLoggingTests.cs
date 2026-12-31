@@ -1,6 +1,7 @@
 using mRemoteUG.App;
 using mRemoteUG.Messages;
 using mRemoteUG.Messages.MessageWriters;
+using mRemoteUG.Tests.TestHelpers;
 
 using NUnit.Framework;
 
@@ -27,7 +28,6 @@ public class VerboseLoggingTests
     // see ADR-0022 on when that is the right answer.
     private string _tempDirectory = null!;
     private string _logFile = null!;
-    private string _originalLogPath = null!;
     private bool _originalForceDebug;
     private bool _originalDebugSetting;
     private bool _originalInfoSetting;
@@ -38,7 +38,6 @@ public class VerboseLoggingTests
         _originalForceDebug = LogMessageTypeFilteringOptions.ForceDebugMessages;
         _originalDebugSetting = Settings.Default.TextLogMessageWriterWriteDebugMsgs;
         _originalInfoSetting = Settings.Default.TextLogMessageWriterWriteInfoMsgs;
-        _originalLogPath = Logger.Instance.LogPath;
 
         _tempDirectory = Path.Combine(Path.GetTempPath(), "mRemoteUG.Tests_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempDirectory);
@@ -52,7 +51,7 @@ public class VerboseLoggingTests
         LogMessageTypeFilteringOptions.ForceDebugMessages = _originalForceDebug;
         Settings.Default.TextLogMessageWriterWriteDebugMsgs = _originalDebugSetting;
         Settings.Default.TextLogMessageWriterWriteInfoMsgs = _originalInfoSetting;
-        Logger.Instance.SetLogPath(_originalLogPath);
+        TestLog.Restore();
         try { Directory.Delete(_tempDirectory, true); } catch (IOException) { }
     }
 

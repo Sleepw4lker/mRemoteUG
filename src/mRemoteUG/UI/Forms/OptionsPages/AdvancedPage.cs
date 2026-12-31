@@ -31,7 +31,6 @@ public sealed partial class AdvancedPage
     {
         base.ApplyLanguage();
 
-        chkAutomaticReconnect.Text = Language.strCheckboxAutomaticReconnect;
         chkLoadBalanceInfoUseUtf8.Text = Language.strLoadBalanceInfoUseUtf8;
         lblPuttyExecutable.Text = Language.strLabelPuttyExecutable;
         lblConfigurePuttySessions.Text = Language.strLabelPuttySessionsConfig;
@@ -41,9 +40,8 @@ public sealed partial class AdvancedPage
 
     public override void LoadSettings()
     {
-        base.SaveSettings();
+        base.LoadSettings();
 
-        chkAutomaticReconnect.Checked = Settings.Default.ReconnectOnDisconnect;
         chkLoadBalanceInfoUseUtf8.Checked = Settings.Default.RdpLoadBalanceInfoUseUtf8;
         txtPuttyPath.Text = Settings.Default.CustomPuttyPath;
         numPuttyWaitTime.Value = Settings.Default.MaxPuttyWaitTime;
@@ -52,14 +50,11 @@ public sealed partial class AdvancedPage
 
     public override void SaveSettings()
     {
-        Settings.Default.ReconnectOnDisconnect = chkAutomaticReconnect.Checked;
         Settings.Default.RdpLoadBalanceInfoUseUtf8 = chkLoadBalanceInfoUseUtf8.Checked;
 
         bool puttyPathChanged = Settings.Default.CustomPuttyPath != txtPuttyPath.Text;
         Settings.Default.CustomPuttyPath = txtPuttyPath.Text;
         Settings.Default.MaxPuttyWaitTime = (int)numPuttyWaitTime.Value;
-
-        Settings.Default.Save();
 
         if (!puttyPathChanged)
         {
@@ -152,7 +147,8 @@ public sealed partial class AdvancedPage
         catch (Exception ex)
         {
             Runtime.MessageCollector.AddMessage(MessageClass.ErrorMsg,
-                Language.strErrorCouldNotLaunchPutty + Environment.NewLine + ex.Message);
+                Language.strErrorCouldNotLaunchPutty + Environment.NewLine + ex.Message,
+                MessageBoxKind.UserAction);
         }
     }
 

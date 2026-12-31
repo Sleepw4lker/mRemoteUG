@@ -3,6 +3,7 @@ using System.ComponentModel;
 
 using mRemoteUG.Connection;
 using mRemoteUG.Tree;
+using mRemoteUG.Tree.Root;
 using mRemoteUG.UI.Forms;
 
 namespace mRemoteUG.Config.Connections;
@@ -10,12 +11,23 @@ namespace mRemoteUG.Config.Connections;
 public class SaveConnectionsOnEdit
 {
     private readonly ConnectionsService _connectionsService;
+    private readonly Func<bool> _applicationIsClosing;
 
     public SaveConnectionsOnEdit(ConnectionsService connectionsService)
+        : this(connectionsService, () => FrmMain.Default.IsClosing)
+    {
+    }
+
+    /// <param name="connectionsService">The service whose loaded connections are saved.</param>
+    /// <param name="applicationIsClosing">Whether the application is closing. A test passes its
+    /// own rather than build the main window.</param>
+    internal SaveConnectionsOnEdit(ConnectionsService connectionsService, Func<bool> applicationIsClosing)
     {
         ArgumentNullException.ThrowIfNull(connectionsService);
+        ArgumentNullException.ThrowIfNull(applicationIsClosing);
 
         _connectionsService = connectionsService;
+        _applicationIsClosing = applicationIsClosing;
         connectionsService.ConnectionsLoaded += ConnectionsServiceOnConnectionsLoaded;
     }
 
@@ -47,6 +59,15 @@ public class SaveConnectionsOnEdit
             return;
         }
 
+        // The property grid sets the root's Password flag before the password dialog has run;
+        // ConfigWindow.ApplyRootPasswordChange asks for the password and then saves, once. A save
+        // here as well would be the second, and would write the file with the flag on and no
+        // password yet.
+        if (sender is RootNodeInfo && propertyChangedEventArgs.PropertyName == nameof(RootNodeInfo.Password))
+        {
+            return;
+        }
+
         // PropertyName is null when every property changed; the save only logs the name.
         SaveConnectionOnEdit(propertyChangedEventArgs.PropertyName ?? string.Empty);
     }
@@ -65,7 +86,7 @@ public class SaveConnectionsOnEdit
             return;
         }
 
-        if (FrmMain.Default.IsClosing)
+        if (_applicationIsClosing())
         {
             return;
         }

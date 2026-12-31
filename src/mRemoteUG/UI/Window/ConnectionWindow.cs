@@ -15,7 +15,7 @@ using mRemoteUG.Messages;
 using mRemoteUG.Tree;
 using mRemoteUG.UI.Forms;
 using mRemoteUG.UI.Forms.Input;
-using mRemoteUG.UI.Panels;
+using mRemoteUG.UI.Layout;
 using mRemoteUG.UI.TaskDialog;
 
 using Message = System.Windows.Forms.Message;
@@ -26,54 +26,28 @@ public partial class ConnectionWindow : BaseWindow
 {
     // Assigned by InitializeComponent in ConnectionWindow.Designer.cs, which the constructor runs
     // first; the designer file cannot say so with [MemberNotNull].
-    public TabControl TabController { get; private set; } = null!;
+    /// <summary>The open Tabs. The title bar shows them and reports what is clicked back to here.</summary>
+    public SessionPages Pages { get; private set; } = null!;
     private readonly ConnectionInitiator _connectionInitiator = new ConnectionInitiator();
 
-    // Tab strip metrics as measured at 96 DPI. Owner-draw is not reached by the auto-scale
-    // pass - it runs on every paint with whatever numbers it is given - so these are scaled by
-    // hand into the fields below and recomputed whenever the DPI changes.
-    internal const int LogicalCloseButtonSize = 14;
-    internal const int LogicalIconSize = 16;
-    internal const int LogicalTabContentPadding = 4;
-    private const int LogicalCloseGlyphInset = 4;
-    private const float LogicalCloseGlyphPenWidth = 1.5f;
-
     /// <summary>
-    /// The widest a Tab's title is shown; a longer one is cut with "…" and gets a tooltip (#261).
+    /// The Session Tab a new one goes to the right of: the last one that was selected or opened. The
+    /// selected Tab does not say it, because opening from the tree starts from the connections Tab.
     /// </summary>
-    /// <remarks>A first value, to be settled by looking at it on real monitors.</remarks>
-    internal const int LogicalMaxTitleWidth = 240;
-
-    private int _closeButtonSize = LogicalCloseButtonSize;
-    private int _iconSize = LogicalIconSize;
-    private int _tabContentPadding = LogicalTabContentPadding;
-    private int _closeGlyphInset = LogicalCloseGlyphInset;
-    private float _closeGlyphPenWidth = LogicalCloseGlyphPenWidth;
-    private int _maxTitleWidth = LogicalMaxTitleWidth;
-
-    private readonly Color _tabTextColor = SystemColors.ControlText;
-    private readonly Color _tabTextInactiveColor = SystemColors.GrayText;
+    private ConnectionTabPage? _lastSessionTab;
 
     #region Public Methods
-    public ConnectionWindow(string formText = "")
+    public ConnectionWindow()
     {
-        if (formText == "")
-        {
-            formText = Language.strNewPanel;
-        }
-
         InitializeComponent();
-        ApplyTabMetricsForDpi(DeviceDpi);
+        AskToClose = AskToCloseInADialog;
         SetEventHandlers();
-        // ReSharper disable once VirtualMemberCallInConstructor
-        Text = formText;
-        TabText = formText;
     }
 
     private void SetEventHandlers()
     {
         SetFormEventHandlers();
-        SetTabControllerEventHandlers();
+        SetPagesEventHandlers();
         SetContextMenuEventHandlers();
     }
 
@@ -83,28 +57,29 @@ public partial class ConnectionWindow : BaseWindow
         FormClosing += Connection_FormClosing;
         FormClosed += Connection_FormClosed;
 
-        // A connection panel is always hosted in the main window now, so its resize
-        // notifications come from there for the lifetime of the panel.
+        // This window is hosted in the main window, so its resize notifications come from there.
         FrmMain.Default.ResizeBegin += Connection_ResizeBegin;
         FrmMain.Default.ResizeEnd += Connection_ResizeEnd;
+
+        // A window disposed without being closed, as in the tests, has to let go of the main
+        // window as well. A second unsubscribe after FormClosed does nothing.
+        Disposed += (_, _) => UnsubscribeFromMainWindow();
     }
 
     private void Connection_FormClosed(object? sender, FormClosedEventArgs e)
+    {
+        UnsubscribeFromMainWindow();
+    }
+
+    private void UnsubscribeFromMainWindow()
     {
         FrmMain.Default.ResizeBegin -= Connection_ResizeBegin;
         FrmMain.Default.ResizeEnd -= Connection_ResizeEnd;
     }
 
-    private void SetTabControllerEventHandlers()
+    private void SetPagesEventHandlers()
     {
-        TabController.DrawItem += TabController_DrawItem;
-        TabController.FontChanged += TabController_FontChanged;
-        TabController.DragDrop += TabController_DragDrop;
-        TabController.DragOver += TabController_DragOver;
-        TabController.SelectedIndexChanged += TabController_SelectionChanged;
-        TabController.MouseDown += TabController_MouseDown;
-        TabController.MouseMove += TabController_MouseMove;
-        TabController.MouseUp += TabController_MouseUp;
+        Pages.SelectedTabChanged += Pages_SelectedTabChanged;
     }
 
     private void SetContextMenuEventHandlers()
@@ -115,27 +90,20 @@ public partial class ConnectionWindow : BaseWindow
         cmenTabDuplicateTab.Click += (sender, args) => DuplicateTab();
         cmenTabReconnect.Click += (sender, args) => Reconnect();
         cmenTabDisconnect.Click += (sender, args) => CloseTabMenu();
+        cmenTabCloseOtherTabs.Click += (sender, args) => CloseOtherTabs();
 
         cmenTabPuttySettings.Click += (sender, args) => ShowPuttySettingsDialog();
 
-        // VNC and External Tools menu items stay hidden; those features are gone.
-        cmenTabViewOnly.Visible = false;
-        cmenTabStartChat.Visible = false;
-        cmenTabTransferFile.Visible = false;
-        cmenTabRefreshScreen.Visible = false;
-        cmenTabSendSpecialKeys.Visible = false;
-        cmenTabExternalApps.Visible = false;
+        // The items are shown or hidden for the right-clicked Tab before the menu opens
+        // (PrepareTabMenu), so the separators are settled as it opens.
+        ToolStripItems.HideRedundantSeparatorsOnOpening(cmenTab);
     }
 
-    public TabPage? AddConnectionTab(ConnectionInfo connectionInfo)
+    /// <summary>Adds a Tab for a Session of this Connection and selects it, unless it is for the background.</summary>
+    public ConnectionTabPage? AddConnectionTab(ConnectionInfo connectionInfo, bool inBackground = false)
     {
         try
         {
-            var nTab = new ConnectionTabPage
-            {
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top
-            };
-
             string title = "";
             if (Settings.Default.ShowProtocolOnTabs)
             {
@@ -165,22 +133,21 @@ public partial class ConnectionWindow : BaseWindow
                 title += @")";
             }
 
-            nTab.SetTitle(title, TabController.Font, _maxTitleWidth);
-
-            nTab.IconName = connectionInfo.Icon;
-            ApplyTabIcon(nTab);
-
-            if (Settings.Default.OpenTabsRightOfSelected)
+            var nTab = new ConnectionTabPage { Title = title, IconName = connectionInfo.Icon };
+            int last = Settings.Default.OpenTabsRightOfSelected && _lastSessionTab != null
+                ? Pages.IndexOf(_lastSessionTab)
+                : -1;
+            Pages.Insert(last >= 0 ? last + 1 : Pages.Tabs.Count, nTab);
+            if (inBackground)
             {
-                TabController.TabPages.Insert(TabController.SelectedIndex + 1, nTab);
+                Pages.ShowBehind(nTab);
             }
             else
             {
-                TabController.TabPages.Add(nTab);
+                Pages.SelectedTab = nTab;
             }
 
-            TabController.SelectedTab = nTab;
-            _ignoreChangeSelectedTabClick = false;
+            _lastSessionTab = nTab;
 
             return nTab;
         }
@@ -192,17 +159,29 @@ public partial class ConnectionWindow : BaseWindow
         return null;
     }
 
+    /// <summary>
+    /// The Session of this Tab has started in the background: hides its page, and takes the keyboard
+    /// back if the Session took it.
+    /// </summary>
+    internal void FinishBackgroundOpen(ConnectionTabPage tab, ProtocolBase protocol)
+    {
+        nint foreground = NativeMethods.GetForegroundWindow();
+        // PuTTY starts as a program of its own, whose window Windows brings to the front. Not when
+        // the user has gone to another program meanwhile. Before the page is hidden, or Windows
+        // picks the next window to come to the front itself.
+        if (tab != Pages.SelectedPage && protocol is PuttyBase { PuttyHandle: not 0 } putty
+            && (foreground == putty.PuttyHandle || foreground == TopLevelControl?.Handle))
+        {
+            NativeMethods.SetForegroundWindow(Handle);
+            FocusInterfaceController();
+        }
+
+        Pages.HideBehind(tab);
+    }
+
     public void UpdateSelectedConnection()
     {
-        if (TabController.SelectedTab == null)
-        {
-            FrmMain.Default.SelectedConnection = null;
-        }
-        else
-        {
-            var interfaceControl = TabController.SelectedTab?.Tag as InterfaceControl;
-            FrmMain.Default.SelectedConnection = interfaceControl?.Info;
-        }
+        FrmMain.Default.SelectedConnection = (Pages.SelectedTab?.Tag as InterfaceControl)?.Info;
     }
     #endregion
 
@@ -215,91 +194,55 @@ public partial class ConnectionWindow : BaseWindow
 
     private void ApplyLanguage()
     {
+        // Not drawn, but it is what a screen reader has for the window.
+        Text = Language.strConnections;
         cmenTabFullscreen.Text = Language.strMenuFullScreenRDP;
         cmenTabSmartSize.Text = Language.strMenuSmartSize;
-        cmenTabViewOnly.Text = Language.strMenuViewOnly;
-        cmenTabStartChat.Text = Language.strMenuStartChat;
-        cmenTabTransferFile.Text = Language.strMenuTransferFile;
-        cmenTabRefreshScreen.Text = Language.strMenuRefreshScreen;
-        cmenTabSendSpecialKeys.Text = Language.strMenuSendSpecialKeys;
-        cmenTabSendSpecialKeysCtrlAltDel.Text = Language.strMenuCtrlAltDel;
-        cmenTabSendSpecialKeysCtrlEsc.Text = Language.strMenuCtrlEsc;
-        cmenTabExternalApps.Text = Language.strMenuExternalTools;
         cmenTabRenameTab.Text = Language.strMenuRenameTab;
         cmenTabDuplicateTab.Text = Language.strMenuDuplicateTab;
         cmenTabReconnect.Text = Language.strMenuReconnect;
         cmenTabDisconnect.Text = Language.strMenuDisconnect;
+        cmenTabCloseOtherTabs.Text = Language.strMenuCloseOtherTabs;
         cmenTabPuttySettings.Text = Language.strPuttySettings;
     }
 
-    [SuppressMessage("Performance", "CA1863",
-                     Justification = "The format is a localized resource read at run time; "
-                                     + "a cached CompositeFormat would freeze the UI language.")]
     private void Connection_FormClosing(object? sender, FormClosingEventArgs e)
     {
-        if (!FrmMain.Default.IsClosing &&
-            (Settings.Default.ConfirmCloseConnection == (int)ConfirmCloseMode.All &
-             TabController.TabPages.Count > 0 ||
-             Settings.Default.ConfirmCloseConnection == (int)ConfirmCloseMode.Multiple &
-             TabController.TabPages.Count > 1))
-        {
-            DialogResult result = CTaskDialog.MessageBox(
-                this,
-                GeneralAppInfo.ProductName,
-                string.Format(
-                    CultureInfo.CurrentCulture,
-                    Language.strConfirmCloseConnectionPanelMainInstruction,
-                    Text),
-                "",
-                "",
-                "",
-                Language.strCheckboxDoNotShowThisMessageAgain,
-                ETaskDialogButtons.YesNo,
-                ESysIcons.Question,
-                ESysIcons.Question);
-            if (CTaskDialog.VerificationChecked)
-            {
-                Settings.Default.ConfirmCloseConnection--;
-            }
-            if (result == DialogResult.No)
-            {
-                e.Cancel = true;
-                return;
-            }
-        }
+        CloseSessions();
+    }
 
+    /// <summary>Ends every Session and leaves the window open.</summary>
+    /// <remarks>
+    /// The main window calls this on the way out, rather than closing this window: another program
+    /// can still cancel a Windows shutdown, and the main window then stays open and needs this one
+    /// for the next Session (ADR-0061).
+    /// </remarks>
+    internal void CloseSessions()
+    {
         try
         {
             // Snapshot: Protocol.Close() now completes synchronously when called on the UI
-            // thread, and it removes the tab page. TabPageCollection's enumerator has no
-            // version check, so mutating during the loop wouldn't throw - it would silently
-            // skip pages, leaving sessions un-torn-down.
-            TabPage[] tabs = TabController.TabPages.Cast<TabPage>().ToArray();
+            // thread, and it removes the Tab.
+            ConnectionTabPage[] tabs = [.. Pages.Tabs];
             var stopwatch = Stopwatch.StartNew();
             Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
-                $"Close: panel '{Text}' closing {tabs.Length} tab(s)", true);
+                $"Close: closing {tabs.Length} tab(s)");
 
-            foreach (TabPage tabP in tabs)
+            foreach (InterfaceControl interfaceControl in tabs.Select(tab => tab.Tag).OfType<InterfaceControl>())
             {
-                if (tabP.Tag == null)
-                {
-                    continue;
-                }
-
-                var interfaceControl = (InterfaceControl)tabP.Tag;
                 interfaceControl.Protocol.Close();
             }
 
-            // Teardowns triggered by a disconnect wait for an idle turn, and once this window
-            // is gone no idle turn is coming. Anything still queued runs now or never.
+            // Teardowns triggered by a disconnect wait for an idle turn, and on the way out no
+            // idle turn is coming. Anything still queued runs now or never.
             Connection.Protocol.ProtocolBase.DrainQueuedTeardownsNow();
 
             Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg,
-                $"Close: panel '{Text}' finished {tabs.Length} tab(s) in {stopwatch.ElapsedMilliseconds} ms", true);
+                $"Close: finished {tabs.Length} tab(s) in {stopwatch.ElapsedMilliseconds} ms");
         }
         catch (Exception ex)
         {
-            Runtime.MessageCollector.AddExceptionMessage("UI.Window.Connection.Connection_FormClosing() failed", ex);
+            Runtime.MessageCollector.AddExceptionMessage("UI.Window.Connection.CloseSessions() failed", ex);
         }
     }
 
@@ -316,11 +259,11 @@ public partial class ConnectionWindow : BaseWindow
     }
     #endregion
 
-    #region TabController
+    #region Tabs of the title bar
     [SuppressMessage("Performance", "CA1863",
                      Justification = "The format is a localized resource read at run time; "
                                      + "a cached CompositeFormat would freeze the UI language.")]
-    private void CloseConnectionTab(TabPage? tabToClose)
+    internal void CloseConnectionTab(ConnectionTabPage? tabToClose)
     {
         try
         {
@@ -329,41 +272,17 @@ public partial class ConnectionWindow : BaseWindow
                 return;
             }
 
-            if (Settings.Default.ConfirmCloseConnection == (int)ConfirmCloseMode.All)
-            {
-                DialogResult result = CTaskDialog.MessageBox(
-                    this,
-                    GeneralAppInfo.ProductName,
+            if (!MayClose(
+                    openTabs: 1,
                     string.Format(
                         CultureInfo.CurrentCulture,
                         Language.strConfirmCloseConnectionMainInstruction,
-                        TabTitleOf(tabToClose)),
-                    "",
-                    "",
-                    "",
-                    Language.strCheckboxDoNotShowThisMessageAgain,
-                    ETaskDialogButtons.YesNo,
-                    ESysIcons.Question,
-                    ESysIcons.Question);
-                if (CTaskDialog.VerificationChecked)
-                {
-                    Settings.Default.ConfirmCloseConnection--;
-                }
-                if (result == DialogResult.No)
-                {
-                    return;
-                }
+                        tabToClose.Title)))
+            {
+                return;
             }
 
-            if (tabToClose.Tag != null)
-            {
-                var interfaceControl = (InterfaceControl)tabToClose.Tag;
-                interfaceControl.Protocol.Close();
-            }
-            else
-            {
-                CloseTab(tabToClose);
-            }
+            CloseWithoutAsking(tabToClose);
         }
         catch (Exception ex)
         {
@@ -373,23 +292,64 @@ public partial class ConnectionWindow : BaseWindow
         UpdateSelectedConnection();
     }
 
-    private void TabController_DoubleClickTab()
+    /// <summary>Puts a yes/no question to the user; the tests answer it without a dialog.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal Func<string, bool> AskToClose { get; set; }
+
+    /// <summary>
+    /// Whether <paramref name="openTabs"/> Tabs may be closed: asks <paramref name="question"/> if
+    /// the "confirm closing connections" setting says so.
+    /// </summary>
+    private bool MayClose(int openTabs, string question)
     {
-        _firstClickTicks = 0;
-        if (Settings.Default.DoubleClickOnTabClosesIt)
+        return !ConfirmClosePolicy.ShouldConfirmClose(
+                   (ConfirmCloseMode)Settings.Default.ConfirmCloseConnection, openTabs, CloseScope.Tab)
+               || AskToClose(question);
+    }
+
+    private bool AskToCloseInADialog(string question)
+    {
+        DialogResult result = CTaskDialog.MessageBox(
+            this,
+            GeneralAppInfo.ProductName,
+            question,
+            "",
+            "",
+            "",
+            Language.strCheckboxDoNotShowThisMessageAgain,
+            ETaskDialogButtons.YesNo,
+            ESysIcons.Question,
+            ESysIcons.Question);
+        if (CTaskDialog.VerificationChecked)
         {
-            CloseConnectionTab(TabController.SelectedTab);
+            Settings.Default.ConfirmCloseConnection = (int)ConfirmClosePolicy.Relaxed(
+                (ConfirmCloseMode)Settings.Default.ConfirmCloseConnection);
+        }
+
+        return result != DialogResult.No;
+    }
+
+    private void CloseWithoutAsking(ConnectionTabPage tab)
+    {
+        if (tab.Tag is InterfaceControl interfaceControl)
+        {
+            interfaceControl.Protocol.Close();
+        }
+        else
+        {
+            CloseTab(tab);
         }
     }
 
     #region Drag and Drop
-    private void TabController_DragDrop(object? sender, DragEventArgs e)
+    internal void DropConnections(DragEventArgs e)
     {
         if (!ConnectionInfoDataObject.TryGetConnections(e.Data, out IList<ConnectionInfo>? modelObjects))
         {
             return;
         }
 
+        using IDisposable oneBox = Runtime.MessageCollector.HoldMessageBoxes();
         foreach (ConnectionInfo model in modelObjects)
         {
             var modelAsContainer = model as ContainerInfo;
@@ -405,7 +365,7 @@ public partial class ConnectionWindow : BaseWindow
         }
     }
 
-    private void TabController_DragOver(object? sender, DragEventArgs e)
+    internal static void DragConnectionsOver(DragEventArgs e)
     {
         e.Effect = DragDropEffects.None;
         if (!ConnectionInfoDataObject.TryGetConnections(e.Data, out IList<ConnectionInfo>? modelObjects))
@@ -422,274 +382,6 @@ public partial class ConnectionWindow : BaseWindow
     }
     #endregion
 
-    #region Owner-drawn tab rendering
-    // Native TabControl has no per-tab close button, icon, or custom text color support,
-    // so tabs are owner-drawn. Only the active tab shows a close button, matching the
-    // previous (Crownwood MultiDocument-style) tab strip's behavior.
-
-    // Each Tab is sized by comctl32 from its own text (SizeMode Normal, see Designer). That
-    // measures only the text, not the icon and close button this owner-draw paints beside it, so
-    // they are given room through the padding comctl32 adds on each side of the text. The text
-    // it measures is the display title, cut at a maximum width; the full title is kept on the
-    // ConnectionTabPage. Before #261 every Tab shared one Fixed width taken from the widest
-    // title, and nothing narrowed it again when that Tab closed.
-    /// <summary>
-    /// Re-derives the owner-drawn tab metrics for a DPI and re-measures the strip.
-    /// </summary>
-    private void ApplyTabMetricsForDpi(int dpi)
-    {
-        _closeButtonSize = DpiScaling.Scale(LogicalCloseButtonSize, dpi);
-        _iconSize = DpiScaling.Scale(LogicalIconSize, dpi);
-        _tabContentPadding = DpiScaling.Scale(LogicalTabContentPadding, dpi);
-        _closeGlyphInset = DpiScaling.Scale(LogicalCloseGlyphInset, dpi);
-        _closeGlyphPenWidth = DpiScaling.Scale(LogicalCloseGlyphPenWidth, dpi);
-        _maxTitleWidth = DpiScaling.Scale(LogicalMaxTitleWidth, dpi);
-
-        // DrawIcon stretches whatever frame a Tab holds into _iconSize, so a frame picked at the
-        // old DPI goes blurry - the toolbars' defect in ADR-0010's 2026-09-25 amendment.
-        foreach (ConnectionTabPage page in TabController.TabPages.OfType<ConnectionTabPage>())
-        {
-            ApplyTabIcon(page);
-        }
-
-        MeasureTabStrip();
-    }
-
-    /// <summary>
-    /// The room on each side of a Tab's text: the icon on the left, the close button on the right.
-    /// </summary>
-    /// <remarks>
-    /// comctl32's padding is the same on both sides, so it is sized for the wider of the two; the
-    /// narrower side keeps the difference spare.
-    /// </remarks>
-    private int TabSideRoom => _tabContentPadding + Math.Max(_iconSize, _closeButtonSize) + _tabContentPadding;
-
-    /// <summary>
-    /// Gives the strip the padding and height for the current metrics and font, and shortens and
-    /// re-measures every Tab's title.
-    /// </summary>
-    /// <remarks>
-    /// Runs from both DPI routes and on every font change of the strip. The window's own hook runs
-    /// part-way through a DPI change, while the font is still the old monitor's (see
-    /// <see cref="RefreshTabMetrics"/>); the font change that follows brings it back here, so the
-    /// titles are cut against the font they are drawn in whichever route arrives last.
-    /// <para>
-    /// Sends messages and sets items, and pumps nothing, so it is safe wherever it runs - see
-    /// "Owner-drawn tab strip" in docs/platform-findings.md.
-    /// </para>
-    /// </remarks>
-    private void MeasureTabStrip()
-    {
-        if (TabController is SessionTabControl strip)
-        {
-            strip.ItemPadding = new Point(TabSideRoom, _tabContentPadding);
-        }
-
-        // Only the height: comctl32 takes the width of a Tab from its text unless SizeMode is Fixed.
-        // The height is the one every Tab had before #261, from the icon and close button.
-        int height = Math.Max(_iconSize, _closeButtonSize) + _tabContentPadding * 2;
-        TabController.ItemSize = new Size(0, height);
-
-        foreach (ConnectionTabPage page in TabController.TabPages.OfType<ConnectionTabPage>())
-        {
-            page.ShowTitle(TabController.Font, _maxTitleWidth);
-        }
-    }
-
-    private void TabController_FontChanged(object? sender, EventArgs e)
-    {
-        MeasureTabStrip();
-    }
-
-    /// <summary>The full title of a Tab, whatever the strip shows of it.</summary>
-    internal static string TabTitleOf(TabPage page) =>
-        page is ConnectionTabPage connectionTab ? connectionTab.Title : page.Text;
-
-    /// <summary>Gives a Tab a new full title, cut and measured for the strip.</summary>
-    internal void RetitleTab(TabPage page, string title)
-    {
-        if (page is ConnectionTabPage connectionTab)
-        {
-            connectionTab.SetTitle(title, TabController.Font, _maxTitleWidth);
-        }
-        else
-        {
-            page.Text = title.Replace("&", "&&", StringComparison.Ordinal);
-        }
-    }
-
-    /// <summary>
-    /// The Tabs whose native rectangle does not hold their icon, title and close button at the
-    /// current metrics and font, described for the self-test; empty when every Tab fits.
-    /// </summary>
-    internal IEnumerable<string> TabsThatDoNotFit()
-    {
-        for (int i = 0; i < TabController.TabPages.Count; i++)
-        {
-            if (TabController.TabPages[i] is not ConnectionTabPage page)
-            {
-                continue;
-            }
-
-            int text = TextRenderer.MeasureText(page.DisplayTitle, TabController.Font, Size.Empty,
-                                                ConnectionTabPage.MeasureFlags).Width;
-            int needed = TabSideRoom * 2 + text;
-            int width = TabController.GetTabRect(i).Width;
-            if (width < needed || text > _maxTitleWidth)
-            {
-                yield return $"'{page.Title}' is {width} px wide for {needed} px of content, " +
-                             $"title {text} of at most {_maxTitleWidth} px";
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gives a Tab its connection icon as a frame of the size the strip draws it at.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="_iconSize"/> rather than <c>LogicalToDeviceUnits</c>: that reads the cached
-    /// <c>DeviceDpi</c>, and the frame has to match the rectangle, whatever the cache says.
-    /// </remarks>
-    private void ApplyTabIcon(ConnectionTabPage page)
-    {
-        Icon? icon = ConnectionIcon.TabIconFor(page.IconName, _iconSize);
-        if (icon != null)
-        {
-            page.Icon = icon;
-        }
-    }
-
-    protected override void RescaleConstantsForDpi(int deviceDpiOld, int deviceDpiNew)
-    {
-        base.RescaleConstantsForDpi(deviceDpiOld, deviceDpiNew);
-        ApplyTabMetricsForDpi(deviceDpiNew);
-    }
-
-    /// <summary>
-    /// Re-measures the tab strip once a DPI change has fully settled.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="RescaleConstantsForDpi"/> above runs part-way through the change, and
-    /// <see cref="MeasureTabStrip"/> cuts the titles with the font the control has at that
-    /// moment - which is still the old one. The font change that follows measures the strip
-    /// again, and <c>FrmMain</c> calls this afterwards as well, when the font is the new one: a
-    /// driven change was seen to reach the strip only through this route (#256), so neither is
-    /// relied on alone.
-    /// </remarks>
-    internal void RefreshTabMetrics(int dpi)
-    {
-        if (IsDisposed)
-        {
-            return;
-        }
-
-        ApplyTabMetricsForDpi(dpi);
-    }
-
-    private void TabController_DrawItem(object? sender, DrawItemEventArgs e)
-    {
-        // The native control can ask for an index the managed collection does not hold:
-        // reordering a page (Remove then Insert) leaves a window in each call where the two
-        // sides disagree by one, and the native side may repaint synchronously inside it.
-        // See docs/platform-findings.md, "Owner-drawn tab strip".
-        if (e.Index < 0 || e.Index >= TabController.TabPages.Count)
-        {
-            return;
-        }
-
-        var page = TabController.TabPages[e.Index] as ConnectionTabPage;
-        Rectangle bounds = TabController.GetTabRect(e.Index);
-        bool selected = e.Index == TabController.SelectedIndex;
-
-        using (var backBrush = new SolidBrush(TabController.BackColor))
-        {
-            e.Graphics.FillRectangle(backBrush, bounds);
-        }
-
-        Rectangle contentRect = bounds;
-        contentRect.Inflate(-_tabContentPadding, -_tabContentPadding);
-
-        int textLeft = contentRect.Left;
-        if (page?.Icon != null)
-        {
-            var iconRect = new Rectangle(
-                textLeft,
-                contentRect.Top + (contentRect.Height - _iconSize) / 2,
-                _iconSize,
-                _iconSize);
-            e.Graphics.DrawIcon(page.Icon, iconRect);
-            textLeft += _iconSize + _tabContentPadding;
-        }
-
-        Color textColor = selected ? _tabTextColor : _tabTextInactiveColor;
-        int textRight = contentRect.Right;
-        if (selected)
-        {
-            Rectangle closeRect = GetCloseButtonRect(bounds);
-            textRight = closeRect.Left - _tabContentPadding;
-            DrawCloseButton(e.Graphics, closeRect, textColor);
-        }
-
-        // The display title, cut to fit already, drawn as comctl32 measured it: NoPadding, or the
-        // margin TextRenderer adds by default does not fit and the title is cut a second time.
-        var textRect = new Rectangle(textLeft, contentRect.Top, Math.Max(0, textRight - textLeft), contentRect.Height);
-        TextRenderer.DrawText(e.Graphics, page?.DisplayTitle ?? TabController.TabPages[e.Index].Text,
-            TabController.Font, textRect, textColor,
-            ConnectionTabPage.MeasureFlags
-            | TextFormatFlags.EndEllipsis
-            | TextFormatFlags.VerticalCenter
-            | TextFormatFlags.Left);
-
-        if (selected)
-        {
-            using (var pen = new Pen(_tabTextColor))
-            {
-                e.Graphics.DrawLine(pen, bounds.Left, bounds.Bottom - 1, bounds.Right, bounds.Bottom - 1);
-            }
-        }
-    }
-
-    // Instance methods rather than static: the metrics they use are now per-DPI fields.
-    private Rectangle GetCloseButtonRect(Rectangle tabBounds)
-    {
-        int y = tabBounds.Top + (tabBounds.Height - _closeButtonSize) / 2;
-        return new Rectangle(tabBounds.Right - _closeButtonSize - _tabContentPadding, y,
-                             _closeButtonSize, _closeButtonSize);
-    }
-
-    private void DrawCloseButton(Graphics g, Rectangle rect, Color color)
-    {
-        using (var pen = new Pen(color, _closeGlyphPenWidth))
-        {
-            var inflated = Rectangle.Inflate(rect, -_closeGlyphInset, -_closeGlyphInset);
-            g.DrawLine(pen, inflated.Left, inflated.Top, inflated.Right, inflated.Bottom);
-            g.DrawLine(pen, inflated.Left, inflated.Bottom, inflated.Right, inflated.Top);
-        }
-    }
-
-    private TabPage? TabPageFromPoint(Point point)
-    {
-        for (int i = 0; i < TabController.TabPages.Count; i++)
-        {
-            if (TabController.GetTabRect(i).Contains(point))
-            {
-                return TabController.TabPages[i];
-            }
-        }
-        return null;
-    }
-
-    private bool IsOnCloseButton(Point point)
-    {
-        if (TabController.SelectedIndex < 0)
-        {
-            return false;
-        }
-
-        Rectangle tabRect = TabController.GetTabRect(TabController.SelectedIndex);
-        return GetCloseButtonRect(tabRect).Contains(point);
-    }
-    #endregion
     #endregion
 
     #region Tab Menu
@@ -702,7 +394,7 @@ public partial class ConnectionWindow : BaseWindow
     /// than when the menu closes, so the item handlers do not depend on whether the menu's
     /// <c>Closed</c> event comes before or after their <c>Click</c>.
     /// </remarks>
-    internal TabPage? MenuTargetTab { get; private set; }
+    internal ConnectionTabPage? MenuTargetTab { get; private set; }
 
     private InterfaceControl? MenuTargetControl => MenuTargetTab?.Tag as InterfaceControl;
 
@@ -711,15 +403,7 @@ public partial class ConnectionWindow : BaseWindow
     /// </summary>
     private InterfaceControl? BringMenuTargetToFront()
     {
-        TabPage? target = MenuTargetTab;
-        if (target != null && TabController.TabPages.Contains(target) && TabController.SelectedTab != target)
-        {
-            TabController.SelectedTab = target;
-            // SelectionChanged sets this for a selection still waiting for its mouse-up; this
-            // one came from a menu item, so no mouse-up follows to clear it.
-            _ignoreChangeSelectedTabClick = false;
-        }
-
+        Pages.SelectedTab = MenuTargetTab;
         return MenuTargetControl;
     }
 
@@ -739,6 +423,34 @@ public partial class ConnectionWindow : BaseWindow
                 "ShowPuttySettingsDialog (UI.Window.ConnectionWindow) failed",
                 ex);
         }
+    }
+
+    /// <summary>
+    /// Makes <paramref name="tab"/> the Tab menu's target and shows the items that fit it.
+    /// </summary>
+    /// <remarks>
+    /// The menu acts on the Tab it was opened on, which stays inactive if it was: the selection,
+    /// the focus and the selected connection are left alone.
+    /// </remarks>
+    internal void PrepareTabMenu(ConnectionTabPage tab)
+    {
+        MenuTargetTab = tab;
+        cmenTabCloseOtherTabs.Enabled = Pages.Tabs.Count > 1;
+        ShowHideMenuButtons();
+    }
+
+    /// <summary>Opens the Tab menu for a right-clicked Tab, which need not be the selected one.</summary>
+    internal void ShowTabMenu(ConnectionTabPage tab, Control owner, Point location)
+    {
+        if (tab.Tag == null)
+        {
+            return;
+        }
+
+        PrepareTabMenu(tab);
+        // A menu closes on a click elsewhere only while its program has the foreground.
+        NativeMethods.SetForegroundWindow(Handle);
+        cmenTab.Show(owner, location);
     }
 
     private void ShowHideMenuButtons()
@@ -770,49 +482,6 @@ public partial class ConnectionWindow : BaseWindow
         catch (Exception ex)
         {
             Runtime.MessageCollector.AddExceptionMessage("ShowHideMenuButtons (UI.Window.ConnectionWindow) failed", ex);
-        }
-        finally
-        {
-            HideRedundantSeparators(cmenTab.Items);
-        }
-    }
-
-    /// <summary>
-    /// Shows each separator only between two groups of shown items: never first, never last,
-    /// never directly after another separator.
-    /// </summary>
-    /// <remarks>
-    /// A <c>ToolStrip</c> draws a separator whether or not anything around it is shown, so
-    /// hiding every item between two separators left two lines in a row (#267). Decided from
-    /// <c>Available</c>, the visibility an item asks for: <c>Visible</c> also needs the menu
-    /// itself on screen and reads false while it is closed. Every separator is set each time,
-    /// so one hidden for the last Tab is shown again where this Tab needs it.
-    /// </remarks>
-    internal static void HideRedundantSeparators(ToolStripItemCollection items)
-    {
-        ToolStripSeparator? pending = null;
-        bool shownItemAbove = false;
-        foreach (ToolStripItem item in items)
-        {
-            if (item is ToolStripSeparator separator)
-            {
-                // Hidden unless a shown item comes after it; only the last of a run can be shown.
-                separator.Available = false;
-                if (shownItemAbove)
-                {
-                    pending = separator;
-                }
-            }
-            else if (item.Available)
-            {
-                if (pending != null)
-                {
-                    pending.Available = true;
-                    pending = null;
-                }
-
-                shownItemAbove = true;
-            }
         }
     }
     #endregion
@@ -867,6 +536,45 @@ public partial class ConnectionWindow : BaseWindow
         }
     }
 
+    private void CloseOtherTabs()
+    {
+        ConnectionTabPage? tabToKeep = MenuTargetTab;
+        if (tabToKeep == null)
+        {
+            return;
+        }
+
+        // The Tabs there are now: one that opens while the question is on screen is not part of it.
+        ConnectionTabPage[] others = [.. Pages.Tabs.Where(tab => tab != tabToKeep)];
+        if (others.Length == 0 || !MayClose(others.Length, Language.strConfirmCloseOtherTabsMainInstruction))
+        {
+            return;
+        }
+
+        // Its Session can drop while the question is on screen. "All but this one" then no longer
+        // means what was asked, so nothing is closed.
+        if (!Pages.Tabs.Contains(tabToKeep))
+        {
+            return;
+        }
+
+        // First, so that closing the selected Tab does not show the others one after another.
+        SelectTab(tabToKeep);
+        foreach (ConnectionTabPage tab in others.Where(tab => !tab.IsDisposed))
+        {
+            try
+            {
+                CloseWithoutAsking(tab);
+            }
+            catch (Exception ex)
+            {
+                // The remaining ones are still to be closed.
+                Runtime.MessageCollector.AddExceptionMessage(
+                    "CloseOtherTabs (UI.Window.ConnectionWindow) failed", ex);
+            }
+        }
+    }
+
     private void DuplicateTab()
     {
         try
@@ -878,7 +586,6 @@ public partial class ConnectionWindow : BaseWindow
             }
 
             _connectionInitiator.OpenConnection(interfaceControl.Info, ConnectionInfo.Force.DoNotJump);
-            _ignoreChangeSelectedTabClick = false;
         }
         catch (Exception ex)
         {
@@ -911,18 +618,18 @@ public partial class ConnectionWindow : BaseWindow
         {
             // Held in a local: the target's session can still drop while the dialog is open,
             // which closes the Tab and clears MenuTargetTab.
-            TabPage? targetTab = MenuTargetTab;
+            ConnectionTabPage? targetTab = MenuTargetTab;
             if (targetTab == null)
             {
                 return;
             }
 
-            string newTitle = TabTitleOf(targetTab);
+            string newTitle = targetTab.Title;
             if (InputDialog.InputBox(Language.strNewTitle, Language.strNewTitle + ":", ref newTitle) == DialogResult.OK
                 && !string.IsNullOrEmpty(newTitle)
                 && !targetTab.IsDisposed)
             {
-                RetitleTab(targetTab, newTitle);
+                targetTab.Title = newTitle;
             }
         }
         catch (Exception ex)
@@ -937,7 +644,7 @@ public partial class ConnectionWindow : BaseWindow
     public void OnProtocolClosed(object sender)
     {
         var protocolBase = sender as ProtocolBase;
-        var tabPage = protocolBase?.InterfaceControl?.Parent as TabPage;
+        var tabPage = protocolBase?.InterfaceControl?.Parent as ConnectionTabPage;
         if (tabPage != null)
         {
             CloseTab(tabPage);
@@ -946,9 +653,9 @@ public partial class ConnectionWindow : BaseWindow
     #endregion
 
     #region Tabs
-    private delegate void CloseTabDelegate(TabPage tabToBeClosed, int retriesLeft);
+    private delegate void CloseTabDelegate(ConnectionTabPage tabToBeClosed, int retriesLeft);
 
-    private void CloseTab(TabPage tabToBeClosed)
+    private void CloseTab(ConnectionTabPage tabToBeClosed)
     {
         CloseTab(tabToBeClosed, 1);
     }
@@ -956,20 +663,20 @@ public partial class ConnectionWindow : BaseWindow
     // retriesLeft bounds the COMException retry. The RDP ActiveX can briefly leave the tab
     // control in a state where Remove() throws; retrying once clears it. Retrying forever
     // (as this used to) turns that into an uncatchable StackOverflowException.
-    private void CloseTab(TabPage tabToBeClosed, int retriesLeft)
+    private void CloseTab(ConnectionTabPage tabToBeClosed, int retriesLeft)
     {
         if (tabToBeClosed.Disposing || tabToBeClosed.IsDisposed)
         {
             return;
         }
 
-        if (TabController.InvokeRequired)
+        if (Pages.InvokeRequired)
         {
             CloseTabDelegate s = CloseTab;
 
             try
             {
-                TabController.Invoke(s, tabToBeClosed, retriesLeft);
+                Pages.Invoke(s, tabToBeClosed, retriesLeft);
             }
             catch (COMException ex)
             {
@@ -992,7 +699,7 @@ public partial class ConnectionWindow : BaseWindow
             var stopwatch = Stopwatch.StartNew();
             try
             {
-                TabController.TabPages.Remove(tabToBeClosed);
+                Pages.Remove(tabToBeClosed);
                 // Remove does not dispose: WinForms reparents the page's live window handle to
                 // the thread's parking window, where it waits for a finalizer. One window handle
                 // per Session closed, for the life of the process.
@@ -1003,18 +710,19 @@ public partial class ConnectionWindow : BaseWindow
                 // cascade below reaches only the InterfaceControl, which stage 5 then disposes
                 // again harmlessly. Disposing the page while an ActiveX control was still inside it
                 // is the ordering ADR-0005 exists to avoid.
-                //
-                // The page's Icon is a plain auto-property holding an Icon from ConnectionIcon's
-                // shared (name, size) cache, and TabPage.Dispose does not reach it. That matters:
-                // the cache hands the same Icon to every tab that asks for that name and size.
                 tabToBeClosed.Dispose();
                 if (MenuTargetTab == tabToBeClosed)
                 {
                     MenuTargetTab = null;
                 }
-                _ignoreChangeSelectedTabClick = false;
+
+                if (_lastSessionTab == tabToBeClosed)
+                {
+                    _lastSessionTab = null;
+                }
+
                 Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
-                    $"Close timing: tab page removed and disposed in {stopwatch.ElapsedMilliseconds} ms", true);
+                    $"Close timing: tab page removed and disposed in {stopwatch.ElapsedMilliseconds} ms");
             }
             catch (COMException ex)
             {
@@ -1031,155 +739,69 @@ public partial class ConnectionWindow : BaseWindow
             {
                 Runtime.MessageCollector.AddExceptionMessage("Couldn't close tab", ex);
             }
-
-            if (TabController.TabPages.Count == 0)
-            {
-                Close();
-            }
         }
     }
 
-    private bool _ignoreChangeSelectedTabClick;
-    private bool _suppressSelectionChangedEvent;
-    private void TabController_SelectionChanged(object? sender, EventArgs e)
+    private void Pages_SelectedTabChanged(object? sender, EventArgs e)
     {
-        if (_suppressSelectionChangedEvent)
+        _lastSessionTab = Pages.SelectedTab ?? _lastSessionTab;
+        UpdateSelectedConnection();
+        FocusInterfaceController();
+    }
+
+    /// <summary>Selects a Tab that was clicked, and gives what is on it the keyboard either way.</summary>
+    internal void SelectTab(MainTabPage tab)
+    {
+        if (Pages.SelectedPage == tab)
+        {
+            FocusInterfaceController();
+        }
+        else
+        {
+            Pages.SelectedPage = tab;
+        }
+    }
+
+    /// <summary>
+    /// Shows the connections Tab with the keyboard in the tree, or in the config grid when the tree
+    /// has it already: Ctrl+Alt+C.
+    /// </summary>
+    internal void FocusTreeOrConfig()
+    {
+        if (Pages.TreeTab is not TreeTabPage treeTab)
         {
             return;
         }
 
-        _ignoreChangeSelectedTabClick = true;
-        UpdateSelectedConnection();
-        FocusInterfaceController();
-        RefreshInterfaceController();
-    }
-
-    private int _firstClickTicks;
-    private Rectangle _doubleClickRectangle;
-
-    /// <summary>
-    /// Whether the main window is the foreground window when a click on the strip ends.
-    /// </summary>
-    /// <remarks>
-    /// A seam for the tests: a test process cannot make a window the foreground one reliably,
-    /// and the click handling differs between the two cases.
-    /// </remarks>
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    internal Func<bool> MainWindowIsForeground { get; set; } =
-        () => NativeMethods.GetForegroundWindow() == FrmMain.Default.Handle;
-
-    private void TabController_MouseUp(object? sender, MouseEventArgs e)
-    {
-        try
+        bool treeHasIt = Pages.SelectedPage == treeTab && treeTab.TreeHasFocus;
+        Pages.SelectedPage = treeTab;
+        if (treeHasIt)
         {
-            if (InTabDrag)
-            {
-                TabController_PageDragEnd(sender, e);
-                _dragArmed = false;
-                return;
-            }
-            _dragArmed = false;
-
-            if (e.Button == MouseButtons.Left && IsOnCloseButton(e.Location))
-            {
-                CloseConnectionTab(TabController.SelectedTab);
-                return;
-            }
-
-            // Middle-click closes the Tab under the mouse, active or not, without switching to it,
-            // and nothing on the empty strip. Handled before the background-window path below,
-            // which would select the clicked Tab first.
-            if (e.Button == MouseButtons.Middle)
-            {
-                _ignoreChangeSelectedTabClick = false;
-                CloseConnectionTab(TabPageFromPoint(e.Location));
-                return;
-            }
-
-            // Not for a right-click, which opens the clicked Tab's menu without switching to it.
-            if (e.Button != MouseButtons.Right && !MainWindowIsForeground() && !_ignoreChangeSelectedTabClick)
-            {
-                TabPage? clickedTab = TabPageFromPoint(e.Location);
-                if (clickedTab != null && TabController.SelectedTab != clickedTab)
-                {
-                    NativeMethods.SetForegroundWindow(Handle);
-                    TabController.SelectedTab = clickedTab;
-                }
-            }
-            _ignoreChangeSelectedTabClick = false;
-
-            switch (e.Button)
-            {
-                case MouseButtons.Left:
-                    int currentTicks = Environment.TickCount;
-                    int elapsedTicks = currentTicks - _firstClickTicks;
-                    if (elapsedTicks > SystemInformation.DoubleClickTime
-                        || !_doubleClickRectangle.Contains(MousePosition))
-                    {
-                        _firstClickTicks = currentTicks;
-                        _doubleClickRectangle = new Rectangle(
-                            MousePosition.X - SystemInformation.DoubleClickSize.Width / 2,
-                            MousePosition.Y - SystemInformation.DoubleClickSize.Height / 2,
-                            SystemInformation.DoubleClickSize.Width,
-                            SystemInformation.DoubleClickSize.Height);
-                        FocusInterfaceController();
-                    }
-                    else
-                    {
-                        TabController_DoubleClickTab();
-                    }
-                    break;
-                case MouseButtons.Right:
-                    // Null on the empty strip beside the Tabs, where a right-click opens no menu.
-                    TabPage? rightClickedTab = TabPageFromPoint(e.Location);
-                    if (rightClickedTab?.Tag == null)
-                    {
-                        return;
-                    }
-
-                    // The menu acts on the Tab it was opened on, which stays inactive if it was:
-                    // the selection, the focus and the selected connection are left alone.
-                    MenuTargetTab = rightClickedTab;
-                    ShowHideMenuButtons();
-                    NativeMethods.SetForegroundWindow(Handle);
-                    cmenTab.Show(TabController, e.Location);
-                    break;
-            }
+            treeTab.FocusConfig();
         }
-        catch (Exception ex)
+        else
         {
-            Runtime.MessageCollector.AddExceptionMessage(
-                "TabController_MouseUp (UI.Window.ConnectionWindow) failed",
-                ex);
+            treeTab.FocusTree();
         }
     }
 
-    private void FocusInterfaceController()
+    /// <summary>Gives the keyboard to the selected Session, or to the tree on the connections Tab.</summary>
+    internal void FocusInterfaceController()
     {
         try
         {
-            var interfaceControl = TabController.SelectedTab?.Tag as InterfaceControl;
+            if (Pages.SelectedPage is TreeTabPage treeTab)
+            {
+                treeTab.FocusContent();
+                return;
+            }
+
+            var interfaceControl = Pages.SelectedTab?.Tag as InterfaceControl;
             interfaceControl?.Protocol?.Focus();
         }
         catch (Exception ex)
         {
             Runtime.MessageCollector.AddExceptionMessage("FocusIC (UI.Window.ConnectionWindow) failed", ex);
-        }
-    }
-
-    [SuppressMessage("Performance", "CA1822",
-                     Justification = "FrmMain calls it through the window that hosts the focused session and "
-                                     + "skips it when there is none; the refresh is a placeholder that stays an "
-                                     + "instance member so that call contract holds.")]
-    public void RefreshInterfaceController()
-    {
-        try
-        {
-            // No-op for RDP; VNC-specific screen refresh was removed with the VNC protocol.
-        }
-        catch (Exception ex)
-        {
-            Runtime.MessageCollector.AddExceptionMessage("RefreshIC (UI.Window.Connection) failed", ex);
         }
     }
     #endregion
@@ -1191,12 +813,8 @@ public partial class ConnectionWindow : BaseWindow
         {
             if (m.Msg == NativeMethods.WM_MOUSEACTIVATE)
             {
-                TabPage? selectedTab = TabController.SelectedTab;
-                if (selectedTab == null)
-                {
-                    return;
-                }
-
+                // Only for a Session: a click on the connections Tab is an ordinary one.
+                if (Pages.SelectedTab is ConnectionTabPage selectedTab)
                 {
                     Rectangle tabClientRectangle = selectedTab.RectangleToScreen(selectedTab.ClientRectangle);
                     if (tabClientRectangle.Contains(MousePosition))
@@ -1207,9 +825,9 @@ public partial class ConnectionWindow : BaseWindow
                             // Answered here, so the message goes no further up: the main window
                             // does not see it and decides the activating button another way.
                             FrmMain.LogActivation(
-                                $"WM_MOUSEACTIVATE at panel '{TabText}': "
+                                "WM_MOUSEACTIVATE at the session window: "
                                 + $"0x{NativeMethods.HIWORD(m.LParam):X} inside the session of Tab "
-                                + $"'{selectedTab.Text}', "
+                                + $"'{selectedTab.Title}', "
                                 + $"focusing its {interfaceControl.Protocol.GetType().Name}, answered 0 "
                                 + "without passing it on");
                             interfaceControl.Protocol.Focus();
@@ -1225,86 +843,6 @@ public partial class ConnectionWindow : BaseWindow
         }
 
         base.WndProc(ref m);
-    }
-    #endregion
-
-    #region Tab drag and drop
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public bool InTabDrag { get; set; }
-
-    private Point _dragStartPoint;
-    private bool _dragArmed;
-
-    private void TabController_MouseDown(object? sender, MouseEventArgs e)
-    {
-        if (e.Button != MouseButtons.Left || IsOnCloseButton(e.Location))
-        {
-            _dragArmed = false;
-            return;
-        }
-        _dragStartPoint = e.Location;
-        _dragArmed = TabPageFromPoint(e.Location) != null;
-    }
-
-    private void TabController_MouseMove(object? sender, MouseEventArgs e)
-    {
-        if (!_dragArmed || e.Button != MouseButtons.Left)
-        {
-            return;
-        }
-
-        if (!InTabDrag)
-        {
-            if (Math.Abs(e.X - _dragStartPoint.X) < SystemInformation.DragSize.Width / 2 &&
-                Math.Abs(e.Y - _dragStartPoint.Y) < SystemInformation.DragSize.Height / 2)
-            {
-                return;
-            }
-
-            TabController_PageDragStart(sender, e);
-        }
-
-        TabController_PageDragMove(sender, e);
-    }
-
-    private void TabController_PageDragStart(object? sender, MouseEventArgs e)
-    {
-        Cursor = Cursors.SizeWE;
-        TabController.Capture = true;
-    }
-
-    private void TabController_PageDragMove(object? sender, MouseEventArgs e)
-    {
-        InTabDrag = true;
-
-        TabPage? sourceTab = TabController.SelectedTab;
-        TabPage? destinationTab = TabPageFromPoint(e.Location);
-
-        // A tab is being dragged, so one is selected; the check on sourceTab is for the compiler.
-        if (sourceTab == null
-            || destinationTab == null
-            || !TabController.TabPages.Contains(destinationTab)
-            || sourceTab == destinationTab)
-        {
-            return;
-        }
-
-        int targetIndex = TabController.TabPages.IndexOf(destinationTab);
-
-        _suppressSelectionChangedEvent = true;
-        TabController.TabPages.Remove(sourceTab);
-        TabController.TabPages.Insert(targetIndex, sourceTab);
-        TabController.SelectedTab = sourceTab;
-        _suppressSelectionChangedEvent = false;
-    }
-
-    private void TabController_PageDragEnd(object? sender, MouseEventArgs e)
-    {
-        Cursor = Cursors.Default;
-        TabController.Capture = false;
-        InTabDrag = false;
-        var interfaceControl = TabController?.SelectedTab?.Tag as InterfaceControl;
-        interfaceControl?.Protocol.Focus();
     }
     #endregion
 }

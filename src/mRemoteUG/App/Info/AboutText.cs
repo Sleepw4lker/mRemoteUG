@@ -5,7 +5,7 @@ namespace mRemoteUG.App.Info;
 /// may be used under.
 /// </summary>
 /// <remarks>
-/// Kept apart from <see cref="UI.Menu.HelpMenu"/> for the same reason
+/// Kept apart from <see cref="UI.Menu.AppMenu"/> for the same reason
 /// <c>CTaskDialog.BuildPage</c> is kept apart from showing a dialog - a shown task dialog is
 /// modal, so the only way to assert this text is to be able to compose it without showing
 /// anything.

@@ -5,7 +5,7 @@ Nothing is developed here, and pull requests are not merged: the next release wo
 them.
 
 **Issues are welcome.** For a bug, run `mRemoteUG.exe --verbose`, reproduce it, and attach
-`%LOCALAPPDATA%\mRemoteUG\mRemoteUG.log`. Say which version (Help > About) and which Windows
+`%LOCALAPPDATA%\mRemoteUG\mRemoteUG.log`. Say which version ("..." menu > About) and which Windows
 build.
 
 The scope is deliberately narrow: RDP and SSH, done well. A request that widens it will probably

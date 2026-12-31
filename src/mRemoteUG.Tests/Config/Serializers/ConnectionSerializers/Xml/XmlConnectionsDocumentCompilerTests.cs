@@ -5,8 +5,8 @@ using mRemoteUG.Config.Serializers.Xml;
 using mRemoteUG.Connection;
 using mRemoteUG.Container;
 using mRemoteUG.Security;
-using mRemoteUG.Security.Factories;
-using mRemoteUG.Tree;
+using mRemoteUG.Security.SymmetricEncryption;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.Tree.Root;
 
 using NUnit.Framework;
@@ -16,8 +16,7 @@ namespace mRemoteUG.Tests.Config.Serializers.ConnectionSerializers.Xml;
 public class XmlConnectionsDocumentCompilerTests
 {
     private readonly XmlConnectionsDocumentCompiler _documentCompiler;
-    private readonly ConnectionTreeModel _connectionTreeModel;
-    private readonly ICryptographyProvider _cryptographyProvider;
+    private readonly RootNodeInfo _rootNode;
     private readonly ContainerInfo _folder1 = new ContainerInfo { Name = "folder1" };
     private readonly ContainerInfo _folder2 = new ContainerInfo { Name = "folder2" };
     private readonly ContainerInfo _folder3 = new ContainerInfo { Name = "folder3" };
@@ -29,26 +28,21 @@ public class XmlConnectionsDocumentCompilerTests
 
     public XmlConnectionsDocumentCompilerTests()
     {
-        _connectionTreeModel = SetupConnectionTreeModel();
-        _cryptographyProvider = new CryptoProviderFactory(BlockCipherEngines.AES, BlockCipherModes.GCM).Build();
-        var connectionNodeSerializer = new XmlConnectionNodeSerializer(
-            _cryptographyProvider,
-            _connectionTreeModel.RootNodes.OfType<RootNodeInfo>().First().PasswordString.ConvertToSecureString(),
-            new SaveFilter());
-        _documentCompiler = new XmlConnectionsDocumentCompiler(_cryptographyProvider, connectionNodeSerializer);
+        _rootNode = SetupRootNode();
+        _documentCompiler = Compiler(_rootNode.PasswordString, EncryptionScope.PerValue);
     }
 
     [Test]
     public void XDocumentHasXmlDeclaration()
     {
-        XDocument xdoc = _documentCompiler.CompileDocument(_connectionTreeModel, false);
+        XDocument xdoc = _documentCompiler.CompileDocument(_rootNode);
         Assert.That(xdoc.Declaration, Is.Not.Null);
     }
 
     [Test]
     public void XmlDeclarationIsVersion10Utf8()
     {
-        XDocument xdoc = _documentCompiler.CompileDocument(_connectionTreeModel, false);
+        XDocument xdoc = _documentCompiler.CompileDocument(_rootNode);
         Assert.Multiple(() =>
         {
             Assert.That(xdoc.Declaration?.Version, Is.EqualTo("1.0"));
@@ -59,7 +53,7 @@ public class XmlConnectionsDocumentCompilerTests
     [Test]
     public void DocumentHasRootConnectionElement()
     {
-        XDocument xdoc = _documentCompiler.CompileDocument(_connectionTreeModel, false);
+        XDocument xdoc = _documentCompiler.CompileDocument(_rootNode);
         string? rootElementName = xdoc.Root?.Name.LocalName;
         Assert.That(rootElementName, Is.EqualTo("Connections"));
     }
@@ -67,7 +61,7 @@ public class XmlConnectionsDocumentCompilerTests
     [Test]
     public void ConnectionNodesSerializedRecursively()
     {
-        XDocument xdoc = _documentCompiler.CompileDocument(_connectionTreeModel, false);
+        XDocument xdoc = _documentCompiler.CompileDocument(_rootNode);
         XElement? con4 = xdoc.Root?.XPathSelectElement(
             "Node[@Name='folder2']/Node[@Name='folder3']/Node[@Name='con4']");
         Assert.That(con4, Is.Not.Null);
@@ -76,14 +70,16 @@ public class XmlConnectionsDocumentCompilerTests
     [Test]
     public void XmlContentEncryptedWhenFullFileEncryptionTurnedOn()
     {
-        XDocument xdoc = _documentCompiler.CompileDocument(_connectionTreeModel, true);
+        XDocument xdoc = Compiler("mR3m", EncryptionScope.FullFile).CompileDocument(_rootNode);
         string? rootElementValue = xdoc.Root?.Value;
         Assert.That(rootElementValue, Is.Not.EqualTo(string.Empty));
     }
 
     /// <summary>
-    /// Exporting one connection writes the root it came from: the file's name, and the
-    /// Protected marker under the file's own password, not the default root's.
+    /// Compiling one connection writes the root it came from: the file's name, and the
+    /// Protected marker saying the file has a password of its own, under the file's key.
+    /// That the key is the file's own password is the caller's part; ExportTests pins it for
+    /// the export.
     /// </summary>
     [Test]
     public void ACompiledConnectionKeepsItsRootsNameAndPassword()
@@ -94,19 +90,27 @@ public class XmlConnectionsDocumentCompilerTests
         root.AddChild(folder);
         folder.AddChild(connection);
 
-        XDocument xdoc = _documentCompiler.CompileDocument(connection, false);
+        XDocument xdoc = Compiler("file pw", EncryptionScope.PerValue).CompileDocument(connection);
 
         string protectedValue = xdoc.Root?.Attribute("Protected")?.Value ?? "";
         Assert.Multiple(() =>
         {
             Assert.That(xdoc.Root?.Attribute("Name")?.Value, Is.EqualTo("My saved hosts"));
-            Assert.That(_cryptographyProvider.Decrypt(protectedValue, "file pw".ConvertToSecureString()),
+            Assert.That(new AeadCryptographyProvider().Decrypt(protectedValue, "file pw"),
                         Is.EqualTo("ThisIsProtected"));
         });
     }
 
+    private static XmlConnectionsDocumentCompiler Compiler(string filePassword, EncryptionScope scope)
+    {
+        IConnectionsFileCryptography fileCryptography =
+            TestFileCryptography.ConfVersion29(filePassword, scope: scope);
+        var connectionNodeSerializer = new XmlConnectionNodeSerializer(fileCryptography, new SaveFilter());
+        return new XmlConnectionsDocumentCompiler(fileCryptography, connectionNodeSerializer);
+    }
 
-    private ConnectionTreeModel SetupConnectionTreeModel()
+
+    private RootNodeInfo SetupRootNode()
     {
         /*
          * Root
@@ -119,7 +123,6 @@ public class XmlConnectionsDocumentCompilerTests
          *           |--- con3
          *           L--- con4
          */
-        var connectionTreeModel = new ConnectionTreeModel();
         var rootNode = new RootNodeInfo(RootNodeType.Connection);
         rootNode.AddChild(_folder1);
         rootNode.AddChild(_folder2);
@@ -129,7 +132,6 @@ public class XmlConnectionsDocumentCompilerTests
         _folder2.AddChild(_folder3);
         _folder3.AddChild(_con3);
         _folder3.AddChild(_con4);
-        connectionTreeModel.AddRootNode(rootNode);
-        return connectionTreeModel;
+        return rootNode;
     }
 }

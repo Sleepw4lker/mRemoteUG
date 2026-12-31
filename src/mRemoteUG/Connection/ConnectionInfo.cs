@@ -18,7 +18,7 @@ using mRemoteUG.Tree.Root;
 namespace mRemoteUG.Connection;
 
 [DefaultProperty("Name")]
-public class ConnectionInfo : AbstractConnectionRecord, IInheritable
+public class ConnectionInfo : AbstractConnectionRecord
 {
     #region Public Properties
     [Browsable(false)]
@@ -36,10 +36,6 @@ public class ConnectionInfo : AbstractConnectionRecord, IInheritable
     [Browsable(false)]
     public ContainerInfo? Parent { get; internal set; }
 
-
-    [Browsable(false)]
-    // ReSharper disable once UnusedAutoPropertyAccessor.Global
-    public bool IsQuickConnect { get; set; }
 
     [Browsable(false)]
     public bool PleaseConnect { get; set; }
@@ -131,7 +127,7 @@ public class ConnectionInfo : AbstractConnectionRecord, IInheritable
     public virtual IEnumerable<PropertyInfo> GetSerializableProperties()
     {
         string[] excludedProperties = new[] { "Parent", "Name", "Hostname", "Port", "Inheritance", "OpenConnections",
-            "IsContainer", "IsDefault", "ConstantID", "IsQuickConnect", "PleaseConnect" };
+            "IsContainer", "IsDefault", "ConstantID", "PleaseConnect" };
 
         return GetProperties(excludedProperties);
     }
@@ -162,9 +158,10 @@ public class ConnectionInfo : AbstractConnectionRecord, IInheritable
         UseConsoleSession = 1,
         Fullscreen = 2,
         DoNotJump = 4,
-        OverridePanel = 8,
-        DontUseConsoleSession = 16,
-        NoCredentials = 32
+        NoCredentials = 32,
+
+        /// <summary>Opens without selecting the Tab or taking the keyboard. One that is open stays as it is.</summary>
+        InBackground = 64
     }
     #endregion
 
@@ -312,7 +309,6 @@ public class ConnectionInfo : AbstractConnectionRecord, IInheritable
         Name = Language.strNewConnection;
         Description = Settings.Default.ConDefaultDescription;
         Icon = ConnectionIcon.DefaultIconName;
-        Panel = Language.strGeneral;
     }
 
     private void SetConnectionDefaults()
@@ -353,7 +349,6 @@ public class ConnectionInfo : AbstractConnectionRecord, IInheritable
         RDGatewayUseConnectionCredentials = Enum.Parse<RdpProtocol.RDGatewayUseConnectionCredentials>(
             Settings.Default.ConDefaultRDGatewayUseConnectionCredentials);
         RDGatewayUsername = Settings.Default.ConDefaultRDGatewayUsername;
-        RDGatewayPassword = Settings.Default.ConDefaultRDGatewayPassword;
         RDGatewayDomain = Settings.Default.ConDefaultRDGatewayDomain;
     }
 
@@ -386,7 +381,6 @@ public class ConnectionInfo : AbstractConnectionRecord, IInheritable
 
     private void SetMiscDefaults()
     {
-        MacAddress = Settings.Default.ConDefaultMacAddress;
         UserField = Settings.Default.ConDefaultUserField;
     }
 

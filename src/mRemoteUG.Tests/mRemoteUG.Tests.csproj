@@ -55,4 +55,10 @@
     </EmbeddedResource>
   </ItemGroup>
 
+  <!-- Compared byte for byte with what a save writes (ConfVersion29GoldenFileTests), so they are
+       read from disk as committed rather than through a resource that decodes them. -->
+  <ItemGroup>
+    <None Update="Resources\Golden\*.xml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

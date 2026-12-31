@@ -3,6 +3,7 @@ using System.ComponentModel;
 
 using mRemoteUG.Connection;
 using mRemoteUG.Container;
+using mRemoteUG.Security;
 using mRemoteUG.Tree.Root;
 
 
@@ -11,6 +12,13 @@ namespace mRemoteUG.Tree;
 public sealed class ConnectionTreeModel : INotifyCollectionChanged, INotifyPropertyChanged
 {
     public List<ContainerInfo> RootNodes { get; } = new List<ContainerInfo>();
+
+    /// <summary>
+    /// The cryptography of the file this tree was read from or last saved to, or null for a tree
+    /// that has been neither. A save keeps the file's format and, for 3.0, its file key, so it
+    /// derives nothing (ADR-0051); a tree without one is a new file and follows the settings.
+    /// </summary>
+    public IConnectionsFileCryptography? FileCryptography { get; set; }
 
     public void AddRootNode(ContainerInfo rootNode)
     {

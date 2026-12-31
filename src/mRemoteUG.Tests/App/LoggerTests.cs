@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 
 using mRemoteUG.App;
+using mRemoteUG.Tests.TestHelpers;
 
 using NUnit.Framework;
 
@@ -46,7 +47,6 @@ public class LoggerTests
     [Test]
     public void ALoggedLineCarriesTheDateThreadAndLevel()
     {
-        string originalPath = Logger.Instance.LogPath;
         string logFile = Path.Combine(_tempDirectory, "format.log");
         try
         {
@@ -63,7 +63,7 @@ public class LoggerTests
         }
         finally
         {
-            Logger.Instance.SetLogPath(originalPath);
+            TestLog.Restore();
         }
     }
 
@@ -78,7 +78,6 @@ public class LoggerTests
     [Test]
     public void BracesInAMessageAreLoggedVerbatim()
     {
-        string originalPath = Logger.Instance.LogPath;
         string logFile = Path.Combine(_tempDirectory, "braces.log");
         try
         {
@@ -112,7 +111,7 @@ public class LoggerTests
         }
         finally
         {
-            Logger.Instance.SetLogPath(originalPath);
+            TestLog.Restore();
         }
     }
 
@@ -180,7 +179,6 @@ public class LoggerTests
     [Test]
     public void LogPathReportsWhereTheLogIsActuallyBeingWritten()
     {
-        string originalPath = Logger.Instance.LogPath;
         string logFile = Path.Combine(_tempDirectory, "reported.log");
         try
         {
@@ -190,30 +188,32 @@ public class LoggerTests
         }
         finally
         {
-            Logger.Instance.SetLogPath(originalPath);
+            TestLog.Restore();
         }
     }
 
     [Test]
     public void SettingAnEmptyLogPathFallsBackToTheDefault()
     {
-        string originalPath = Logger.Instance.LogPath;
+        // Closed first, so pointing the logger at the default path does not open the file every
+        // test run on the machine shares (#397).
+        TestLog.CloseFile();
         try
         {
             Logger.Instance.SetLogPath("  ");
 
             Assert.That(Logger.Instance.LogPath, Is.EqualTo(Logger.DefaultLogPath));
+            Assert.That(Logger.Instance.IsConfigured, Is.False, "The default log file was opened.");
         }
         finally
         {
-            Logger.Instance.SetLogPath(originalPath);
+            TestLog.Restore();
         }
     }
 
     [Test]
     public void WritingALogMessageProducesAFileAtTheConfiguredPath()
     {
-        string originalPath = Logger.Instance.LogPath;
         string logFile = Path.Combine(_tempDirectory, "verify.log");
         try
         {
@@ -227,7 +227,7 @@ public class LoggerTests
         }
         finally
         {
-            Logger.Instance.SetLogPath(originalPath);
+            TestLog.Restore();
         }
     }
 
@@ -243,7 +243,6 @@ public class LoggerTests
     [Test]
     public void TheThreadColumnNamesTheThreadThatLogged()
     {
-        string originalPath = Logger.Instance.LogPath;
         string logFile = Path.Combine(_tempDirectory, "thread.log");
         try
         {
@@ -263,7 +262,7 @@ public class LoggerTests
         }
         finally
         {
-            Logger.Instance.SetLogPath(originalPath);
+            TestLog.Restore();
         }
     }
 
@@ -278,7 +277,6 @@ public class LoggerTests
     [Test]
     public void ALoggedLineCarriesTheTimeTheEventHappened()
     {
-        string originalPath = Logger.Instance.LogPath;
         string logFile = Path.Combine(_tempDirectory, "when.log");
         try
         {
@@ -292,7 +290,7 @@ public class LoggerTests
         }
         finally
         {
-            Logger.Instance.SetLogPath(originalPath);
+            TestLog.Restore();
         }
     }
 
@@ -306,7 +304,6 @@ public class LoggerTests
     [Test]
     public void AnExceptionIsLoggedWholeAndBelowTheMessageLine()
     {
-        string originalPath = Logger.Instance.LogPath;
         string logFile = Path.Combine(_tempDirectory, "exception.log");
         try
         {
@@ -330,7 +327,7 @@ public class LoggerTests
         }
         finally
         {
-            Logger.Instance.SetLogPath(originalPath);
+            TestLog.Restore();
         }
     }
 
@@ -341,7 +338,6 @@ public class LoggerTests
     [Test]
     public void RetargetingTheLogReleasesTheOldFile()
     {
-        string originalPath = Logger.Instance.LogPath;
         string oldFile = Path.Combine(_tempDirectory, "old.log");
         try
         {
@@ -356,7 +352,7 @@ public class LoggerTests
         }
         finally
         {
-            Logger.Instance.SetLogPath(originalPath);
+            TestLog.Restore();
         }
     }
 

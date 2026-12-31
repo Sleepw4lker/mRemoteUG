@@ -1,45 +1,25 @@
 using System.Globalization;
 
+using mRemoteUG.App;
 using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol;
 using mRemoteUG.Container;
 using mRemoteUG.Messages;
 using mRemoteUG.Tests.TestHelpers;
+using mRemoteUG.UI.Window;
 
 using NUnit.Framework;
 
 namespace mRemoteUG.Tests.Connection;
 
 /// <summary>
-/// The parts of opening a Connection that are decided before any window is touched: refusing
-/// a Connection with no host name, and which panel a Session goes into when the Connection
-/// names one itself.
+/// The parts of opening a Connection that are decided before any window is touched.
 /// </summary>
-/// <remarks>
-/// Switching to an open Session and choosing the window need a seam over <c>FrmMain.Default</c>
-/// and <c>Runtime.WindowList</c> (#122); the panel chooser is a modal dialog. Neither is
-/// reached here. These change Settings.Default in memory only and put it back afterwards.
-/// </remarks>
 [TestFixture]
 public class ConnectionInitiatorTests
 {
     /// <summary>A protocol no build supports, so the factory refuses it before any UI exists.</summary>
     private const ProtocolType UnsupportedProtocol = (ProtocolType)int.MaxValue;
-
-    private bool _alwaysShowPanelSelectionDlg;
-
-    [SetUp]
-    public void CaptureSettings()
-    {
-        _alwaysShowPanelSelectionDlg = mRemoteUG.Settings.Default.AlwaysShowPanelSelectionDlg;
-        mRemoteUG.Settings.Default.AlwaysShowPanelSelectionDlg = false;
-    }
-
-    [TearDown]
-    public void RestoreSettings()
-    {
-        mRemoteUG.Settings.Default.AlwaysShowPanelSelectionDlg = _alwaysShowPanelSelectionDlg;
-    }
 
     private static IReadOnlyList<IMessage> NoHostnameWarnings(MessageRecorder recorder)
     {
@@ -68,7 +48,7 @@ public class ConnectionInitiatorTests
 
     [TestCase(ConnectionInfo.Force.None)]
     [TestCase(ConnectionInfo.Force.DoNotJump)]
-    [TestCase(ConnectionInfo.Force.OverridePanel)]
+    [TestCase(ConnectionInfo.Force.Fullscreen)]
     public void TheRefusalComesBeforeAnyForceIsLookedAt(ConnectionInfo.Force force)
     {
         var initiator = new ConnectionInitiator();
@@ -151,6 +131,65 @@ public class ConnectionInitiatorTests
         });
     }
 
+    /// <summary>One box for the folder: nothing is let go before the last Connection was tried.</summary>
+    [Test]
+    public void EverythingAFolderFailsToOpenIsHeldForOneBox()
+    {
+        var root = new ContainerInfo();
+        var subfolder = new ContainerInfo();
+        root.AddChild(new ConnectionInfo { Name = "first", Hostname = "" });
+        root.AddChild(subfolder);
+        subfolder.AddChild(new ConnectionInfo { Name = "second", Hostname = "x", Protocol = UnsupportedProtocol });
+        using var recorder = new MessageRecorder();
+        var releases = new List<int>();
+        void OnReleased(object? sender, EventArgs e) => releases.Add(recorder.Messages.Count);
+        Runtime.MessageCollector.MessageBoxesReleased += OnReleased;
+        try
+        {
+            new ConnectionInitiator().OpenConnection(root);
+        }
+        finally
+        {
+            Runtime.MessageCollector.MessageBoxesReleased -= OnReleased;
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(releases, Has.Count.EqualTo(1).And.All.EqualTo(2));
+            Assert.That(recorder.Messages.Select(message => message.BoxKind),
+                        Is.All.EqualTo(MessageBoxKind.UserAction));
+            Assert.That(recorder.Messages[0].BoxHeading, Does.Contain("first"));
+            Assert.That(recorder.Messages[1].BoxHeading, Does.Contain("second"));
+        });
+    }
+
+    /// <summary>The exception an open fails with was only logged; now the user is told.</summary>
+    [Test]
+    public void AnOpenThatFailsWithAnExceptionIsShown()
+    {
+        ConnectionWindow? sessionWindow = Runtime.SessionWindow;
+        using var recorder = new MessageRecorder();
+        try
+        {
+            // The open throws where it needs the window
+            Runtime.SessionWindow = null;
+            new ConnectionInitiator().OpenConnection(
+                new ConnectionInfo { Name = "first", Hostname = "x", Protocol = ProtocolType.SSH2 });
+        }
+        finally
+        {
+            Runtime.SessionWindow = sessionWindow;
+        }
+
+        IMessage failure = recorder.Matching(MessageClass.ErrorMsg, Language.strConnectionOpenFailed).Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure.BoxKind, Is.EqualTo(MessageBoxKind.UserAction));
+            Assert.That(failure.BoxHeading, Does.Contain("first"));
+            Assert.That(failure.Text, Does.Not.Contain("   at "));
+        });
+    }
+
     [Test]
     public void OpeningAnEmptyFolderDoesNothing()
     {
@@ -160,41 +199,5 @@ public class ConnectionInitiatorTests
         initiator.OpenConnection(new ContainerInfo(), ConnectionInfo.Force.None);
 
         Assert.That(recorder.Messages, Is.Empty);
-    }
-
-    [TestCase("Servers", ConnectionInfo.Force.None)]
-    [TestCase("Servers", ConnectionInfo.Force.DoNotJump)]
-    [TestCase("Servers", ConnectionInfo.Force.Fullscreen | ConnectionInfo.Force.NoCredentials)]
-    [TestCase("General", ConnectionInfo.Force.None)]
-    public void AConnectionWithItsOwnPanelOpensInIt(string panel, ConnectionInfo.Force force)
-    {
-        var connection = new ConnectionInfo { Panel = panel };
-
-        string? chosen = ConnectionInitiator.SetConnectionPanel(connection, force);
-
-        Assert.That(chosen, Is.EqualTo(panel));
-    }
-
-    [Test]
-    public void ANewConnectionOpensInTheDefaultPanel()
-    {
-        var connection = new ConnectionInfo();
-
-        string? chosen = ConnectionInitiator.SetConnectionPanel(connection, ConnectionInfo.Force.None);
-
-        Assert.That(chosen, Is.EqualTo(Language.strGeneral));
-    }
-
-    [Test]
-    public void AnInheritedPanelIsTheOneUsed()
-    {
-        var folder = new ContainerInfo { Panel = "From the folder" };
-        var connection = new ConnectionInfo { Panel = "Own" };
-        folder.AddChild(connection);
-        connection.Inheritance.Panel = true;
-
-        string? chosen = ConnectionInitiator.SetConnectionPanel(connection, ConnectionInfo.Force.None);
-
-        Assert.That(chosen, Is.EqualTo("From the folder"));
     }
 }

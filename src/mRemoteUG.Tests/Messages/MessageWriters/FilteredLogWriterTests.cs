@@ -1,13 +1,14 @@
 using mRemoteUG.App;
 using mRemoteUG.Messages;
 using mRemoteUG.Messages.MessageWriters;
+using mRemoteUG.Tests.TestHelpers;
 
 using NUnit.Framework;
 
 namespace mRemoteUG.Tests.Messages.MessageWriters;
 
 /// <summary>
-/// The shared log sink, and the thing that makes "all logging follows Options -> Notifications"
+/// The shared log sink, and the thing that makes "all logging follows Options -> Logging"
 /// true rather than aspirational.
 /// </summary>
 [TestFixture]
@@ -17,13 +18,11 @@ public class FilteredLogWriterTests
     // see ADR-0022 on when that is the right answer.
     private string _tempDirectory = null!;
     private string _logFile = null!;
-    private string _originalLogPath = null!;
     private bool _debug, _info, _warning, _error;
 
     [SetUp]
     public void Setup()
     {
-        _originalLogPath = Logger.Instance.LogPath;
         _debug = Settings.Default.TextLogMessageWriterWriteDebugMsgs;
         _info = Settings.Default.TextLogMessageWriterWriteInfoMsgs;
         _warning = Settings.Default.TextLogMessageWriterWriteWarningMsgs;
@@ -42,7 +41,7 @@ public class FilteredLogWriterTests
         Settings.Default.TextLogMessageWriterWriteInfoMsgs = _info;
         Settings.Default.TextLogMessageWriterWriteWarningMsgs = _warning;
         Settings.Default.TextLogMessageWriterWriteErrorMsgs = _error;
-        Logger.Instance.SetLogPath(_originalLogPath);
+        TestLog.Restore();
         try { Directory.Delete(_tempDirectory, true); } catch (IOException) { }
     }
 

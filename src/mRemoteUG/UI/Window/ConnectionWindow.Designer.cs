@@ -10,26 +10,19 @@ namespace mRemoteUG.UI.Window
         internal ContextMenuStrip cmenTab;
         private System.ComponentModel.Container components;
         private ToolStripMenuItem cmenTabFullscreen;
-        private ToolStripMenuItem cmenTabTransferFile;
-        private ToolStripMenuItem cmenTabSendSpecialKeys;
         private ToolStripSeparator cmenTabSep1;
         private ToolStripMenuItem cmenTabRenameTab;
         private ToolStripMenuItem cmenTabDuplicateTab;
         private ToolStripMenuItem cmenTabDisconnect;
+        private ToolStripMenuItem cmenTabCloseOtherTabs;
         private ToolStripMenuItem cmenTabSmartSize;
-        private ToolStripMenuItem cmenTabSendSpecialKeysCtrlAltDel;
-        private ToolStripMenuItem cmenTabSendSpecialKeysCtrlEsc;
-        private ToolStripMenuItem cmenTabViewOnly;
         internal ToolStripMenuItem cmenTabReconnect;
-        internal ToolStripMenuItem cmenTabExternalApps;
-        private ToolStripMenuItem cmenTabStartChat;
-        private ToolStripMenuItem cmenTabRefreshScreen;
         private ToolStripSeparator ToolStripSeparator1;
         private ToolStripMenuItem cmenTabPuttySettings;
 
 
         // Form overrides dispose to clean up the component list. Every other designer type in this
-        // tree has this; this one did not, so cmenTab - a ContextMenuStrip with fifteen
+        // tree has this; this one did not, so cmenTab - a ContextMenuStrip with
         // image-bearing items - and everything else in the container outlived the panel. Form.Dispose
         // does not reach the container on its own.
         [System.Diagnostics.DebuggerNonUserCode()]
@@ -48,77 +41,31 @@ namespace mRemoteUG.UI.Window
             }
         }
 
-        /// <summary>
-        /// The menu for this panel's tab in the main window's documents strip (Rename), which
-        /// MainLayout shows when that tab is right-clicked.
-        /// </summary>
-        /// <remarks>
-        /// Deliberately not <see cref="System.Windows.Forms.Control.ContextMenuStrip"/>. A
-        /// right button-up on a control with no menu of its own turns into a WM_CONTEXTMENU that
-        /// WinForms passes up to the parent, so as the window's menu it opened from the session
-        /// Tab strip: on the empty space beside the Tabs, and again after the Tab menu.
-        /// </remarks>
-        [System.ComponentModel.DesignerSerializationVisibility(
-            System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-        internal ContextMenuStrip PanelContextMenu { get; private set; }
-
-        /// <summary>
-        /// Takes ownership of the panel menu built for this panel, so it goes when the panel does.
-        /// </summary>
-        /// <remarks>
-        /// Holding a menu does not dispose it - Control.Dispose leaves even its own
-        /// ContextMenuStrip alone - so the panel context menu PanelAdder builds leaked once per
-        /// panel opened. The components container is the thing that is disposed above, so the
-        /// menu goes in there.
-        /// </remarks>
-        internal void OwnContextMenu(ContextMenuStrip menu)
-        {
-            PanelContextMenu = menu;
-            if (menu != null)
-                components.Add(menu);
-        }
-
         private void InitializeComponent()
         {
             components = new System.ComponentModel.Container();
-            // The session strip paints its own background; a stock TabControl leaves the band
-            // beside the tabs to the theme, which has no dark variant. See SessionTabControl.
-            TabController = new mRemoteUG.UI.Panels.SessionTabControl();
+            Pages = new mRemoteUG.UI.Layout.SessionPages();
             cmenTab = new ContextMenuStrip(components);
             cmenTabFullscreen = new ToolStripMenuItem();
             cmenTabSmartSize = new ToolStripMenuItem();
-            cmenTabViewOnly = new ToolStripMenuItem();
             ToolStripSeparator1 = new ToolStripSeparator();
-            cmenTabStartChat = new ToolStripMenuItem();
-            cmenTabTransferFile = new ToolStripMenuItem();
-            cmenTabRefreshScreen = new ToolStripMenuItem();
-            cmenTabSendSpecialKeys = new ToolStripMenuItem();
-            cmenTabSendSpecialKeysCtrlAltDel = new ToolStripMenuItem();
-            cmenTabSendSpecialKeysCtrlEsc = new ToolStripMenuItem();
-            cmenTabExternalApps = new ToolStripMenuItem();
             cmenTabSep1 = new ToolStripSeparator();
             cmenTabRenameTab = new ToolStripMenuItem();
             cmenTabDuplicateTab = new ToolStripMenuItem();
             cmenTabReconnect = new ToolStripMenuItem();
             cmenTabDisconnect = new ToolStripMenuItem();
+            cmenTabCloseOtherTabs = new ToolStripMenuItem();
             cmenTabPuttySettings = new ToolStripMenuItem();
             cmenTab.SuspendLayout();
             SuspendLayout();
             //
-            //TabController
+            //Pages
             //
             // Docked, not anchored: the font-based autoscale of a DPI change scaled an anchored
-            // tab control past the window it sits in. See ConnectionWindowFontScalingTests.
-            TabController.Dock = DockStyle.Fill;
-            TabController.Cursor = Cursors.Hand;
-            TabController.DrawMode = TabDrawMode.OwnerDrawFixed;
-            TabController.Name = "TabController";
-            // Each Tab sized by comctl32 from its own text, with the icon and close button given
-            // room through ItemPadding (#261). Both of these are window styles, so they are set here,
-            // before the handle exists: assigning either later recreates the window.
-            TabController.SizeMode = TabSizeMode.Normal;
-            TabController.ShowToolTips = true;
-            TabController.TabIndex = 0;
+            // control past the window it sits in. See ConnectionWindowFontScalingTests.
+            Pages.Dock = DockStyle.Fill;
+            Pages.Name = "Pages";
+            Pages.TabIndex = 0;
             //
             //cmenTab
             //
@@ -126,19 +73,14 @@ namespace mRemoteUG.UI.Window
             {
                 cmenTabFullscreen,
                 cmenTabSmartSize,
-                cmenTabViewOnly,
                 ToolStripSeparator1,
-                cmenTabStartChat,
-                cmenTabTransferFile,
-                cmenTabRefreshScreen,
-                cmenTabSendSpecialKeys,
                 cmenTabPuttySettings,
-                cmenTabExternalApps,
                 cmenTabSep1,
                 cmenTabRenameTab,
                 cmenTabDuplicateTab,
                 cmenTabReconnect,
-                cmenTabDisconnect
+                cmenTabDisconnect,
+                cmenTabCloseOtherTabs
             });
             cmenTab.Name = "cmenTab";
             cmenTab.Size = new Size(202, 346);
@@ -157,69 +99,10 @@ namespace mRemoteUG.UI.Window
             cmenTabSmartSize.Size = new Size(201, 22);
             cmenTabSmartSize.Text = @"SmartSize (RDP/VNC)";
             //
-            //cmenTabViewOnly
-            //
-            cmenTabViewOnly.Name = "cmenTabViewOnly";
-            cmenTabViewOnly.Size = new Size(201, 22);
-            cmenTabViewOnly.Text = @"View Only (VNC)";
-            //
             //ToolStripSeparator1
             //
             ToolStripSeparator1.Name = "ToolStripSeparator1";
             ToolStripSeparator1.Size = new Size(198, 6);
-            //
-            //cmenTabStartChat
-            //
-            cmenTabStartChat.Image = Resources.Chat;
-            cmenTabStartChat.Name = "cmenTabStartChat";
-            cmenTabStartChat.Size = new Size(201, 22);
-            cmenTabStartChat.Text = @"Start Chat (VNC)";
-            cmenTabStartChat.Visible = false;
-            //
-            //cmenTabTransferFile
-            //
-            cmenTabTransferFile.Image = Resources.SSHTransfer;
-            cmenTabTransferFile.Name = "cmenTabTransferFile";
-            cmenTabTransferFile.Size = new Size(201, 22);
-            cmenTabTransferFile.Text = @"Transfer File (SSH)";
-            //
-            //cmenTabRefreshScreen
-            //
-            cmenTabRefreshScreen.Image = Resources.Refresh;
-            cmenTabRefreshScreen.Name = "cmenTabRefreshScreen";
-            cmenTabRefreshScreen.Size = new Size(201, 22);
-            cmenTabRefreshScreen.Text = @"Refresh Screen (VNC)";
-            //
-            //cmenTabSendSpecialKeys
-            //
-            cmenTabSendSpecialKeys.DropDownItems.AddRange(new ToolStripItem[]
-            {
-                cmenTabSendSpecialKeysCtrlAltDel,
-                cmenTabSendSpecialKeysCtrlEsc
-            });
-            cmenTabSendSpecialKeys.Image = Resources.Keyboard;
-            cmenTabSendSpecialKeys.Name = "cmenTabSendSpecialKeys";
-            cmenTabSendSpecialKeys.Size = new Size(201, 22);
-            cmenTabSendSpecialKeys.Text = @"Send special Keys (VNC)";
-            //
-            //cmenTabSendSpecialKeysCtrlAltDel
-            //
-            cmenTabSendSpecialKeysCtrlAltDel.Name = "cmenTabSendSpecialKeysCtrlAltDel";
-            cmenTabSendSpecialKeysCtrlAltDel.Size = new Size(141, 22);
-            cmenTabSendSpecialKeysCtrlAltDel.Text = @"Ctrl+Alt+Del";
-            //
-            //cmenTabSendSpecialKeysCtrlEsc
-            //
-            cmenTabSendSpecialKeysCtrlEsc.Name = "cmenTabSendSpecialKeysCtrlEsc";
-            cmenTabSendSpecialKeysCtrlEsc.Size = new Size(141, 22);
-            cmenTabSendSpecialKeysCtrlEsc.Text = @"Ctrl+Esc";
-            //
-            //cmenTabExternalApps
-            //
-            cmenTabExternalApps.Image = Resources.ExternalApps;
-            cmenTabExternalApps.Name = "cmenTabExternalApps";
-            cmenTabExternalApps.Size = new Size(201, 22);
-            cmenTabExternalApps.Text = @"External Applications";
             //
             //cmenTabSep1
             //
@@ -253,6 +136,12 @@ namespace mRemoteUG.UI.Window
             cmenTabDisconnect.Size = new Size(201, 22);
             cmenTabDisconnect.Text = @"Disconnect";
             //
+            //cmenTabCloseOtherTabs
+            //
+            cmenTabCloseOtherTabs.Name = "cmenTabCloseOtherTabs";
+            cmenTabCloseOtherTabs.Size = new Size(201, 22);
+            cmenTabCloseOtherTabs.Text = @"Close Other Tabs";
+            //
             //cmenTabPuttySettings
             //
             cmenTabPuttySettings.Name = "cmenTabPuttySettings";
@@ -266,9 +155,8 @@ namespace mRemoteUG.UI.Window
             AutoScaleDimensions = new SizeF(6F, 13F);
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(632, 453);
-            Controls.Add(TabController);
+            Controls.Add(Pages);
             Name = "Connection";
-            TabText = @"UI.Window.Connection";
             Text = @"UI.Window.Connection";
             cmenTab.ResumeLayout(false);
             ResumeLayout(false);

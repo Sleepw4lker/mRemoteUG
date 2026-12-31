@@ -60,15 +60,8 @@ public class WindowPlacement
         }
         var windowPlacement = new NativeMethods.WINDOWPLACEMENT();
         windowPlacement.length = (uint)Marshal.SizeOf(windowPlacement);
-        try
-        {
-            NativeMethods.GetWindowPlacement(_form.Handle, ref windowPlacement);
-            return windowPlacement;
-        }
-        catch (Exception)
-        {
-            throw;
-        }
+        NativeMethods.GetWindowPlacement(_form.Handle, ref windowPlacement);
+        return windowPlacement;
     }
 
     private bool SetWindowPlacement(NativeMethods.WINDOWPLACEMENT windowPlacement)
@@ -78,14 +71,7 @@ public class WindowPlacement
             throw new InvalidOperationException("WindowPlacement.Form is not set.");
         }
         windowPlacement.length = (uint)Marshal.SizeOf(windowPlacement);
-        try
-        {
-            return NativeMethods.SetWindowPlacement(_form.Handle, ref windowPlacement);
-        }
-        catch (Exception)
-        {
-            throw;
-        }
+        return NativeMethods.SetWindowPlacement(_form.Handle, ref windowPlacement);
     }
     #endregion
 }

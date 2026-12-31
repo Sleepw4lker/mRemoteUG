@@ -1,14 +1,13 @@
 using mRemoteUG.App;
 using mRemoteUG.Tools;
 using mRemoteUG.UI.Forms;
+using mRemoteUG.UI.Window;
 
 namespace mRemoteUG.Config.Settings;
 
 public static class SettingsSaver
 {
-    public static void SaveSettings(
-        Control quickConnectToolStrip,
-        FrmMain frmMain)
+    public static void SaveSettings(FrmMain frmMain)
     {
         try
         {
@@ -42,14 +41,12 @@ public static class SettingsSaver
 
             mRemoteUG.Settings.Default.FirstStart = false;
             mRemoteUG.Settings.Default.ResetPanels = false;
-            mRemoteUG.Settings.Default.ResetToolbars = false;
             mRemoteUG.Settings.Default.NoReconnect = false;
 
-            SaveQuickConnectToolbarLocation(quickConnectToolStrip);
-
-            // Measured in the DPI written just above, so it has to be saved in the
-            // same pass as MainFormDpi to stay meaningful.
-            MainLayoutSettings.Save(frmMain.Layout);
+            if (Runtime.SessionWindow?.Pages.TreeTab is TreeTabPage treeTab)
+            {
+                ConnectionsTabSettings.Save(treeTab);
+            }
 
             mRemoteUG.Settings.Default.Save();
 
@@ -59,16 +56,4 @@ public static class SettingsSaver
             Runtime.MessageCollector.AddExceptionMessage("Saving settings failed", ex);
         }
     }
-
-    private static void SaveQuickConnectToolbarLocation(Control quickConnectToolStrip)
-    {
-        mRemoteUG.Settings.Default.QuickyTBLocation = quickConnectToolStrip.Location;
-        mRemoteUG.Settings.Default.QuickyTBVisible = quickConnectToolStrip.Visible;
-
-        if (quickConnectToolStrip.Parent != null)
-        {
-            mRemoteUG.Settings.Default.QuickyTBParentDock = quickConnectToolStrip.Parent.Dock.ToString();
-        }
-    }
-
 }

@@ -23,7 +23,6 @@ public sealed class ConnectionContextMenu : ContextMenuStrip
     private ToolStripMenuItem _cMenTreeConnectWithOptionsNoCredentials;
     private ToolStripMenuItem _cMenTreeConnectWithOptionsConnectInFullscreen;
     private ToolStripMenuItem _cMenTreeDisconnect;
-    private ToolStripSeparator _cMenTreeSep2;
     private ToolStripMenuItem _cMenTreeToolsSort;
     private ToolStripMenuItem _cMenTreeToolsSortAscending;
     private ToolStripMenuItem _cMenTreeToolsSortDescending;
@@ -34,14 +33,12 @@ public sealed class ConnectionContextMenu : ContextMenuStrip
     private ToolStripMenuItem _cMenTreeMoveUp;
     private ToolStripMenuItem _cMenTreeMoveDown;
     private ToolStripMenuItem _cMenTreeDuplicate;
-    private ToolStripMenuItem _cMenTreeConnectWithOptionsChoosePanelBeforeConnecting;
-    private ToolStripMenuItem _cMenTreeConnectWithOptionsDontConnectToConsoleSession;
     private ToolStripMenuItem _cMenTreeImport;
     private ToolStripMenuItem _cMenTreeExportFile;
     private ToolStripSeparator _toolStripSeparator1;
     private ToolStripMenuItem _cMenTreeImportFile;
     private readonly ConnectionTree _connectionTree;
-    private readonly ConnectionInitiator _connectionInitiator;
+    private readonly IConnectionInitiator _connectionInitiator;
 
     // The six items with shortcut keys (EnableShortcutKeys), for the tests.
     internal ToolStripMenuItem ConnectItem => _cMenTreeConnect;
@@ -53,9 +50,15 @@ public sealed class ConnectionContextMenu : ContextMenuStrip
 
 
     public ConnectionContextMenu(ConnectionTree connectionTree)
+        : this(connectionTree, new ConnectionInitiator())
+    {
+    }
+
+    // The tests pass a fake initiator to see which OpenConnection overload each item calls.
+    internal ConnectionContextMenu(ConnectionTree connectionTree, IConnectionInitiator connectionInitiator)
     {
         _connectionTree = connectionTree;
-        _connectionInitiator = new ConnectionInitiator();
+        _connectionInitiator = connectionInitiator;
         InitializeComponent();
         ApplyLanguage();
         EnableShortcutKeys();
@@ -70,6 +73,8 @@ public sealed class ConnectionContextMenu : ContextMenuStrip
             }
             ShowHideMenuItems();
         };
+        // After the handler above, so it runs after the items are set for the selected node.
+        ToolStripItems.HideRedundantSeparatorsOnOpening(this);
     }
 
     [MemberNotNull(
@@ -78,24 +83,21 @@ public sealed class ConnectionContextMenu : ContextMenuStrip
         nameof(_cMenTreeConnectWithOptionsConnectToConsoleSession),
         nameof(_cMenTreeConnectWithOptionsNoCredentials),
         nameof(_cMenTreeConnectWithOptionsConnectInFullscreen), nameof(_cMenTreeDisconnect),
-        nameof(_cMenTreeSep2), nameof(_cMenTreeToolsSort), nameof(_cMenTreeToolsSortAscending),
+        nameof(_cMenTreeToolsSort), nameof(_cMenTreeToolsSortAscending),
         nameof(_cMenTreeToolsSortDescending), nameof(_cMenTreeSep3), nameof(_cMenTreeRename),
         nameof(_cMenTreeDelete), nameof(_cMenTreeSep4), nameof(_cMenTreeMoveUp), nameof(_cMenTreeMoveDown),
-        nameof(_cMenTreeDuplicate), nameof(_cMenTreeConnectWithOptionsChoosePanelBeforeConnecting),
-        nameof(_cMenTreeConnectWithOptionsDontConnectToConsoleSession), nameof(_cMenTreeImport),
+        nameof(_cMenTreeDuplicate),
+        nameof(_cMenTreeImport),
         nameof(_cMenTreeExportFile), nameof(_toolStripSeparator1), nameof(_cMenTreeImportFile))]
     private void InitializeComponent()
     {
         _cMenTreeConnect = new ToolStripMenuItem();
         _cMenTreeConnectWithOptions = new ToolStripMenuItem();
         _cMenTreeConnectWithOptionsConnectToConsoleSession = new ToolStripMenuItem();
-        _cMenTreeConnectWithOptionsDontConnectToConsoleSession = new ToolStripMenuItem();
         _cMenTreeConnectWithOptionsConnectInFullscreen = new ToolStripMenuItem();
         _cMenTreeConnectWithOptionsNoCredentials = new ToolStripMenuItem();
-        _cMenTreeConnectWithOptionsChoosePanelBeforeConnecting = new ToolStripMenuItem();
         _cMenTreeDisconnect = new ToolStripMenuItem();
         _cMenTreeSep1 = new ToolStripSeparator();
-        _cMenTreeSep2 = new ToolStripSeparator();
         _cMenTreeDuplicate = new ToolStripMenuItem();
         _cMenTreeRename = new ToolStripMenuItem();
         _cMenTreeDelete = new ToolStripMenuItem();
@@ -122,7 +124,6 @@ public sealed class ConnectionContextMenu : ContextMenuStrip
             _cMenTreeConnectWithOptions,
             _cMenTreeDisconnect,
             _cMenTreeSep1,
-            _cMenTreeSep2,
             _cMenTreeDuplicate,
             _cMenTreeRename,
             _cMenTreeDelete,
@@ -152,10 +153,8 @@ public sealed class ConnectionContextMenu : ContextMenuStrip
         // 
         _cMenTreeConnectWithOptions.DropDownItems.AddRange(new ToolStripItem[] {
             _cMenTreeConnectWithOptionsConnectToConsoleSession,
-            _cMenTreeConnectWithOptionsDontConnectToConsoleSession,
             _cMenTreeConnectWithOptionsConnectInFullscreen,
-            _cMenTreeConnectWithOptionsNoCredentials,
-            _cMenTreeConnectWithOptionsChoosePanelBeforeConnecting
+            _cMenTreeConnectWithOptionsNoCredentials
         });
         _cMenTreeConnectWithOptions.Name = "_cMenTreeConnectWithOptions";
         _cMenTreeConnectWithOptions.Size = new System.Drawing.Size(199, 22);
@@ -168,16 +167,6 @@ public sealed class ConnectionContextMenu : ContextMenuStrip
         _cMenTreeConnectWithOptionsConnectToConsoleSession.Size = new System.Drawing.Size(245, 22);
         _cMenTreeConnectWithOptionsConnectToConsoleSession.Text = "Connect to console session";
         _cMenTreeConnectWithOptionsConnectToConsoleSession.Click += OnConnectToConsoleSessionClicked;
-        // 
-        // cMenTreeConnectWithOptionsDontConnectToConsoleSession
-        // 
-        _cMenTreeConnectWithOptionsDontConnectToConsoleSession.Image = Resources.monitor_delete;
-        _cMenTreeConnectWithOptionsDontConnectToConsoleSession.Name =
-            "_cMenTreeConnectWithOptionsDontConnectToConsoleSession";
-        _cMenTreeConnectWithOptionsDontConnectToConsoleSession.Size = new System.Drawing.Size(245, 22);
-        _cMenTreeConnectWithOptionsDontConnectToConsoleSession.Text = "Don\'t connect to console session";
-        _cMenTreeConnectWithOptionsDontConnectToConsoleSession.Visible = false;
-        _cMenTreeConnectWithOptionsDontConnectToConsoleSession.Click += OnDontConnectToConsoleSessionClicked;
         // 
         // cMenTreeConnectWithOptionsConnectInFullscreen
         // 
@@ -195,15 +184,6 @@ public sealed class ConnectionContextMenu : ContextMenuStrip
         _cMenTreeConnectWithOptionsNoCredentials.Text = "Connect without credentials";
         _cMenTreeConnectWithOptionsNoCredentials.Click += OnConnectWithNoCredentialsClick;
         // 
-        // cMenTreeConnectWithOptionsChoosePanelBeforeConnecting
-        // 
-        _cMenTreeConnectWithOptionsChoosePanelBeforeConnecting.Image = Resources.Panels;
-        _cMenTreeConnectWithOptionsChoosePanelBeforeConnecting.Name =
-            "_cMenTreeConnectWithOptionsChoosePanelBeforeConnecting";
-        _cMenTreeConnectWithOptionsChoosePanelBeforeConnecting.Size = new System.Drawing.Size(245, 22);
-        _cMenTreeConnectWithOptionsChoosePanelBeforeConnecting.Text = "Choose panel before connecting";
-        _cMenTreeConnectWithOptionsChoosePanelBeforeConnecting.Click += OnChoosePanelBeforeConnectingClicked;
-        // 
         // cMenTreeDisconnect
         // 
         _cMenTreeDisconnect.Image = Resources.Pause;
@@ -216,11 +196,6 @@ public sealed class ConnectionContextMenu : ContextMenuStrip
         // 
         _cMenTreeSep1.Name = "_cMenTreeSep1";
         _cMenTreeSep1.Size = new System.Drawing.Size(196, 6);
-        //
-        // cMenTreeSep2
-        // 
-        _cMenTreeSep2.Name = "_cMenTreeSep2";
-        _cMenTreeSep2.Size = new System.Drawing.Size(196, 6);
         // 
         // cMenTreeDuplicate
         // 
@@ -348,10 +323,8 @@ public sealed class ConnectionContextMenu : ContextMenuStrip
         _cMenTreeConnect.Text = Language.strConnect;
         _cMenTreeConnectWithOptions.Text = Language.strConnectWithOptions;
         _cMenTreeConnectWithOptionsConnectToConsoleSession.Text = Language.strConnectToConsoleSession;
-        _cMenTreeConnectWithOptionsDontConnectToConsoleSession.Text = Language.strDontConnectToConsoleSessionMenuItem;
         _cMenTreeConnectWithOptionsConnectInFullscreen.Text = Language.strConnectInFullscreen;
         _cMenTreeConnectWithOptionsNoCredentials.Text = Language.strConnectNoCredentials;
-        _cMenTreeConnectWithOptionsChoosePanelBeforeConnecting.Text = Language.strChoosePanelBeforeConnecting;
         _cMenTreeDisconnect.Text = Language.strMenuDisconnect;
 
         _cMenTreeDuplicate.Text = Language.strDuplicate;
@@ -470,7 +443,6 @@ public sealed class ConnectionContextMenu : ContextMenuStrip
         _cMenTreeConnectWithOptions.Enabled = false;
         _cMenTreeConnectWithOptionsConnectInFullscreen.Enabled = false;
         _cMenTreeConnectWithOptionsConnectToConsoleSession.Enabled = false;
-        _cMenTreeConnectWithOptionsChoosePanelBeforeConnecting.Enabled = false;
         _cMenTreeDisconnect.Enabled = false;
         _cMenTreeDuplicate.Enabled = false;
         _cMenTreeDelete.Enabled = false;
@@ -570,95 +542,41 @@ public sealed class ConnectionContextMenu : ContextMenuStrip
     #region Click handlers
     private void OnConnectClicked(object? sender, EventArgs e)
     {
-        var selectedNodeAsContainer = _connectionTree.SelectedConnection as ContainerInfo;
-        if (selectedNodeAsContainer != null)
-        {
-            _connectionInitiator.OpenConnection(selectedNodeAsContainer, ConnectionInfo.Force.DoNotJump);
-        }
-        else if (_connectionTree.SelectedConnection is { } selected)
-        {
-            _connectionInitiator.OpenConnection(selected, ConnectionInfo.Force.DoNotJump);
-        }
+        Open(ConnectionInfo.Force.DoNotJump);
     }
 
     private void OnConnectToConsoleSessionClicked(object? sender, EventArgs e)
     {
-        var selectedNodeAsContainer = _connectionTree.SelectedConnection as ContainerInfo;
-        if (selectedNodeAsContainer != null)
-        {
-            _connectionInitiator.OpenConnection(
-                selectedNodeAsContainer,
-                ConnectionInfo.Force.UseConsoleSession | ConnectionInfo.Force.DoNotJump);
-        }
-        else if (_connectionTree.SelectedConnection is { } selected)
-        {
-            _connectionInitiator.OpenConnection(
-                selected,
-                ConnectionInfo.Force.UseConsoleSession | ConnectionInfo.Force.DoNotJump);
-        }
-    }
-
-    private void OnDontConnectToConsoleSessionClicked(object? sender, EventArgs e)
-    {
-        var selectedNodeAsContainer = _connectionTree.SelectedConnection as ContainerInfo;
-        if (selectedNodeAsContainer != null)
-        {
-            _connectionInitiator.OpenConnection(
-                selectedNodeAsContainer,
-                ConnectionInfo.Force.DontUseConsoleSession | ConnectionInfo.Force.DoNotJump);
-        }
-        else if (_connectionTree.SelectedConnection is { } selected)
-        {
-            _connectionInitiator.OpenConnection(
-                selected,
-                ConnectionInfo.Force.DontUseConsoleSession | ConnectionInfo.Force.DoNotJump);
-        }
+        Open(ConnectionInfo.Force.UseConsoleSession | ConnectionInfo.Force.DoNotJump);
     }
 
     private void OnConnectInFullscreenClicked(object? sender, EventArgs e)
     {
-        var selectedNodeAsContainer = _connectionTree.SelectedConnection as ContainerInfo;
-        if (selectedNodeAsContainer != null)
-        {
-            _connectionInitiator.OpenConnection(
-                selectedNodeAsContainer,
-                ConnectionInfo.Force.Fullscreen | ConnectionInfo.Force.DoNotJump);
-        }
-        else if (_connectionTree.SelectedConnection is { } selected)
-        {
-            _connectionInitiator.OpenConnection(
-                selected,
-                ConnectionInfo.Force.Fullscreen | ConnectionInfo.Force.DoNotJump);
-        }
+        Open(ConnectionInfo.Force.Fullscreen | ConnectionInfo.Force.DoNotJump);
     }
 
     private void OnConnectWithNoCredentialsClick(object? sender, EventArgs e)
     {
-        var selectedNodeAsContainer = _connectionTree.SelectedConnection as ContainerInfo;
-        if (selectedNodeAsContainer != null)
-        {
-            _connectionInitiator.OpenConnection(selectedNodeAsContainer, ConnectionInfo.Force.NoCredentials);
-        }
-        else if (_connectionTree.SelectedConnection is { } selected)
-        {
-            _connectionInitiator.OpenConnection(selected, ConnectionInfo.Force.NoCredentials);
-        }
+        // No DoNotJump here, unlike the other connect items: that is how it has always been.
+        Open(ConnectionInfo.Force.NoCredentials);
     }
 
-    private void OnChoosePanelBeforeConnectingClicked(object? sender, EventArgs e)
+    /// <summary>
+    /// Opens the selected node with exactly <paramref name="force"/>. The branch picks the
+    /// <see cref="IConnectionInitiator.OpenConnection(ContainerInfo, ConnectionInfo.Force)"/>
+    /// overload for a folder, because overloads bind on the static type; only the
+    /// <see cref="ConnectionInfo"/> overload catches its own exceptions.
+    /// </summary>
+    private void Open(ConnectionInfo.Force force)
     {
-        var selectedNodeAsContainer = _connectionTree.SelectedConnection as ContainerInfo;
-        if (selectedNodeAsContainer != null)
+        switch (_connectionTree.SelectedConnection)
         {
-            _connectionInitiator.OpenConnection(
-                selectedNodeAsContainer,
-                ConnectionInfo.Force.OverridePanel | ConnectionInfo.Force.DoNotJump);
-        }
-        else if (_connectionTree.SelectedConnection is { } selected)
-        {
-            _connectionInitiator.OpenConnection(
-                selected,
-                ConnectionInfo.Force.OverridePanel | ConnectionInfo.Force.DoNotJump);
+            case ContainerInfo container:
+                _connectionInitiator.OpenConnection(container, force);
+                break;
+            case { } connection:
+                _connectionInitiator.OpenConnection(connection, force);
+                break;
         }
     }
 

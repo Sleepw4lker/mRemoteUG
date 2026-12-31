@@ -1,8 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
-using System.Diagnostics;
 
 using mRemoteUG.Connection.Protocol;
+using mRemoteUG.Messages;
+using mRemoteUG.Tests.TestHelpers;
 
 using NUnit.Framework;
 
@@ -192,56 +193,36 @@ public class DeferredControlDisposalTests
     public void ParkingIsDrivenByRealIdleTurns()
     {
         // The retry hangs off Application.Idle, which only a running message loop raises.
-        // Application.DoEvents() does not raise it, so this needs a real loop - on its own STA
-        // thread, because Application.Run/ExitThread act on the thread that calls them and
-        // running them on the shared test thread tears the loop out from under every fixture
-        // that follows.
+        // Application.DoEvents() does not raise it, so this needs a real loop, on a thread of its
+        // own (see MessageLoopThread).
         bool disposedOnIdle = false;
-        System.Exception? failure = null;
 
-        var thread = new Thread(() =>
+        MessageLoopThread.Run(() =>
         {
-            try
+            DeferredControlDisposal.ResetForTests();
+
+            using var parent = new Form();
+            parent.Show();
+            var control = new Panel();
+            parent.Controls.Add(control);
+            DeferredControlDisposal.Hold(control, () => true, "#1/server1");
+
+            DateTime deadline = System.DateTime.UtcNow.AddSeconds(5);
+            using var poller = new System.Windows.Forms.Timer { Interval = 25 };
+            poller.Tick += (sender, args) =>
             {
-                DeferredControlDisposal.ResetForTests();
-
-                using var parent = new Form();
-                parent.Show();
-                var control = new Panel();
-                parent.Controls.Add(control);
-                DeferredControlDisposal.Hold(control, () => true, "#1/server1");
-
-                DateTime deadline = System.DateTime.UtcNow.AddSeconds(5);
-                using var poller = new System.Windows.Forms.Timer { Interval = 25 };
-                poller.Tick += (sender, args) =>
+                if (!control.IsDisposed && System.DateTime.UtcNow <= deadline)
                 {
-                    if (!control.IsDisposed && System.DateTime.UtcNow <= deadline)
-                    {
-                        return;
-                    }
+                    return;
+                }
 
-                    disposedOnIdle = control.IsDisposed;
-                    poller.Stop();
-                    Application.ExitThread();
-                };
-                poller.Start();
-                Application.Run();
-            }
-            catch (System.Exception ex)
-            {
-                failure = ex;
-            }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.That(thread.Join(System.TimeSpan.FromSeconds(20)), Is.True,
-                    "The message loop thread never finished.");
-
-        if (failure != null)
-        {
-            throw failure;
-        }
+                disposedOnIdle = control.IsDisposed;
+                poller.Stop();
+                Application.ExitThread();
+            };
+            poller.Start();
+            Application.Run();
+        }, System.TimeSpan.FromSeconds(20));
 
         Assert.That(disposedOnIdle, Is.True,
                     "A real idle turn never disposed the parked control, so in the running "
@@ -288,6 +269,125 @@ public class DeferredControlDisposalTests
     }
 
     [Test]
+    public void AControlWhoseSessionWentDownIsLoggedAsSuchNotAsGivenUpOn()
+    {
+        // The two ends of a park read differently in a log on purpose: "went down" is the
+        // normal case, "disposing anyway" is the one that may have blocked the UI thread
+        // (ADR-0005, #239). A control disposed in time must not be reported as given up on.
+        Control control = ParkedControl(() => true);
+
+        using var recorder = new MessageRecorder();
+        DeferredControlDisposal.RunOneIdleTurnForTests();
+
+        Assume.That(control.IsDisposed, Is.True);
+        IReadOnlyList<IMessage> wentDown = recorder.Matching(MessageClass.DebugMsg, "its session went down after");
+        Assert.Multiple(() =>
+        {
+            Assert.That(wentDown, Has.Count.EqualTo(1));
+            Assert.That(recorder.Matching(MessageClass.DebugMsg, "disposing anyway"), Is.Empty);
+            // Parking detail is for the log file; it is not for a message box.
+            Assert.That(wentDown.Select(message => message.BoxKind == MessageBoxKind.None), Has.All.True);
+        });
+    }
+
+    [Test]
+    public void AControlGivenUpOnIsLoggedAsSuchNotAsGoneDown()
+    {
+        Control control = ParkedControl(() => false);
+
+        DeferredControlDisposal.GiveUpAfter = TimeSpan.Zero;
+        using var recorder = new MessageRecorder();
+        DeferredControlDisposal.RunOneIdleTurnForTests();
+
+        Assume.That(control.IsDisposed, Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(recorder.Matching(MessageClass.DebugMsg, "still had not gone down; disposing anyway"),
+                        Has.Count.EqualTo(1));
+            Assert.That(recorder.Matching(MessageClass.DebugMsg, "its session went down"), Is.Empty);
+        });
+    }
+
+    [Test]
+    public void AControlPastTheGiveUpTimeIsNotAskedAgain()
+    {
+        // Past the give-up time the probe is not consulted: the control goes, whatever it says.
+        int asked = 0;
+        Control control = ParkedControl(() =>
+        {
+            asked++;
+            return false;
+        });
+
+        DeferredControlDisposal.GiveUpAfter = TimeSpan.Zero;
+        DeferredControlDisposal.RunOneIdleTurnForTests();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(control.IsDisposed, Is.True);
+            Assert.That(asked, Is.Zero, "The probe of an expired control was still asked.");
+        });
+    }
+
+    [Test]
+    public void TheWayOutWarnsHowManyParkedSessionsHadNotSettled()
+    {
+        // Three parked, one of them settled: the warning counts the two that had not, which is
+        // what tells a reader of the log how many disposes may have blocked on the way out.
+        ParkedControl(() => false);
+        ParkedControl(() => true);
+        ParkedControl(() => false);
+
+        DeferredControlDisposal.SettleWaitOnShutdown = TimeSpan.FromMilliseconds(50);
+        using var recorder = new MessageRecorder();
+        DeferredControlDisposal.DisposeEverythingNow();
+
+        IReadOnlyList<IMessage> warnings = recorder.Matching(
+            MessageClass.WarningMsg, "2 of 3 parked session(s) had still not settled after");
+        Assert.That(warnings, Has.Count.EqualTo(1));
+        Assert.That(warnings[0].Text, Does.Contain("ms; disposing them anyway, because a live RDP"));
+    }
+
+    [Test]
+    public void TheWayOutPumpsMessagesWhileItWaitsForAParkedSessionToSettle()
+    {
+        // A real session goes down through the control's own window messages, and the message
+        // loop has already ended by now. Without the pump inside the wait, a session that
+        // needs one more message to settle never does, and is disposed live.
+        bool settled = false;
+        ParkedControl(() => settled);
+        _originalParent.BeginInvoke(() => settled = true);
+
+        DeferredControlDisposal.SettleWaitOnShutdown = TimeSpan.FromSeconds(5);
+        using var recorder = new MessageRecorder();
+        DeferredControlDisposal.DisposeEverythingNow();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(settled, Is.True, "The posted message was never dispatched.");
+            Assert.That(recorder.Matching(MessageClass.WarningMsg, "had still not settled"), Is.Empty,
+                        "The session settled only after the wait had given up on it.");
+        });
+    }
+
+    [Test]
+    public void TheWayOutSaysSoWhenEveryParkedSessionSettled()
+    {
+        ParkedControl(() => true);
+        ParkedControl(() => true);
+
+        using var recorder = new MessageRecorder();
+        DeferredControlDisposal.DisposeEverythingNow();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(recorder.Matching(MessageClass.DebugMsg, "all 2 parked session(s) settled in"),
+                        Has.Count.EqualTo(1));
+            Assert.That(recorder.Matching(MessageClass.WarningMsg, "had still not settled"), Is.Empty);
+        });
+    }
+
+    [Test]
     public void ThePreDisposeHookRunsOnTheWayOut()
     {
         int hookRan = 0;
@@ -311,6 +411,7 @@ public class DeferredControlDisposalTests
         // of it failed is the one outcome worse than the leak: at process exit it crashes.
         Control control = ParkedControlWithHook(() => true, () => throw new InvalidOperationException("hook"));
 
+        using var recorder = new MessageRecorder();
         DeferredControlDisposal.RunOneIdleTurnForTests();
 
         Assert.Multiple(() =>
@@ -318,6 +419,10 @@ public class DeferredControlDisposalTests
             Assert.That(control.IsDisposed, Is.True,
                         "A throwing hook left the control alive.");
             Assert.That(DeferredControlDisposal.Count, Is.Zero, "It was left parked as well.");
+            Assert.That(recorder.Matching(MessageClass.ErrorMsg,
+                            "A pre-dispose hook threw; disposing the parked control anyway "
+                            + "(Connection.Protocol.DeferredControlDisposal)"),
+                        Has.Count.EqualTo(1), "The hook's failure was swallowed without a word.");
         });
     }
 
@@ -335,25 +440,98 @@ public class DeferredControlDisposalTests
     /// just "disposing the hosted control" - the one label that cannot say which of the three
     /// is actually stuck.
     /// </summary>
+    /// <remarks>
+    /// The stall is simulated rather than slept: inside the transition the watchdog's clock is
+    /// moved on and the watchdog is made to look, which is what its timer would do while the
+    /// UI thread sat there. These tests used to sleep 300 ms and rely on a thread-pool timer
+    /// firing inside that window, which it did not always do (#383).
+    /// </remarks>
     private sealed class SlowReparentControl : Control
     {
-        public TimeSpan SleepOnDetach = TimeSpan.Zero;
-        public TimeSpan SleepOnAttach = TimeSpan.Zero;
+        public bool StallOnDetach;
+        public bool StallOnAttach;
+        public bool StallOnHide;
+        public Action Stall = () => { };
+
+        protected override void SetVisibleCore(bool value)
+        {
+            base.SetVisibleCore(value);
+            if (!value && StallOnHide)
+            {
+                Stall();
+            }
+        }
 
         protected override void OnParentChanged(EventArgs e)
         {
             base.OnParentChanged(e);
-            if (Parent == null)
+            if (Parent == null ? StallOnDetach : StallOnAttach)
             {
-                if (SleepOnDetach > TimeSpan.Zero)
-                {
-                    Thread.Sleep(SleepOnDetach);
-                }
+                Stall();
             }
-            else if (SleepOnAttach > TimeSpan.Zero)
+        }
+    }
+
+    private sealed class SlowDisposeControl : Control
+    {
+        public Action Stall = () => { };
+
+        protected override void Dispose(bool disposing)
+        {
+            Stall();
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>
+    /// The release of a parked control used to run unwatched, so a hang there left nothing in a
+    /// default log (#497).
+    /// </summary>
+    [TestCase(false, "disposing the parked control")]
+    [TestCase(true, "preparing to dispose the parked control")]
+    public void AStalledReleaseOfAParkedControlIsReported(bool stallInTheHook, string stage)
+    {
+        Action<string> originalReport = TeardownWatchdog.Report;
+        TimeSpan originalPoll = TeardownWatchdog.PollEvery;
+        Func<TimeSpan> originalClock = TeardownWatchdog.Clock;
+        var reports = new List<string>();
+        var now = TimeSpan.FromHours(1);
+        void Stall()
+        {
+            now += TimeSpan.FromSeconds(6);
+            TeardownWatchdog.TickForTests();
+        }
+
+        try
+        {
+            TeardownWatchdog.Report = reports.Add;
+            TeardownWatchdog.PollEvery = Timeout.InfiniteTimeSpan;
+            TeardownWatchdog.Clock = () => now;
+
+            var control = new SlowDisposeControl();
+            _originalParent.Controls.Add(control);
+            DeferredControlDisposal.Hold(control, () => true, "#9/server9", stallInTheHook ? Stall : null);
+            // As the teardown that parked it does at its end.
+            TeardownWatchdog.Leave();
+            if (!stallInTheHook)
             {
-                Thread.Sleep(SleepOnAttach);
+                control.Stall = Stall;
             }
+
+            DeferredControlDisposal.RunOneIdleTurnForTests();
+            control.Stall = () => { };
+
+            Assert.That(reports, Has.Count.EqualTo(1), "The stalled release was not reported.");
+            Assert.That(reports[0], Does.Contain($"[#9/server9] {stage}"));
+            Assert.That(control.IsDisposed, Is.True);
+            Assert.That(TeardownWatchdog.IsTimerRunningForTests, Is.False);
+        }
+        finally
+        {
+            TeardownWatchdog.ResetForTests();
+            TeardownWatchdog.Report = originalReport;
+            TeardownWatchdog.PollEvery = originalPoll;
+            TeardownWatchdog.Clock = originalClock;
         }
     }
 
@@ -362,16 +540,27 @@ public class DeferredControlDisposalTests
         Action<string> originalReport = TeardownWatchdog.Report;
         TimeSpan originalFirst = TeardownWatchdog.FirstReportAfter;
         TimeSpan originalPoll = TeardownWatchdog.PollEvery;
+        Func<TimeSpan> originalClock = TeardownWatchdog.Clock;
         var reports = new ConcurrentQueue<string>();
+        var now = TimeSpan.FromHours(1);
 
         try
         {
             TeardownWatchdog.ResetForTests();
             TeardownWatchdog.Report = reports.Enqueue;
-            TeardownWatchdog.FirstReportAfter = TimeSpan.FromMilliseconds(50);
-            TeardownWatchdog.PollEvery = TimeSpan.FromMilliseconds(20);
+            TeardownWatchdog.FirstReportAfter = TimeSpan.FromSeconds(5);
+            // The timer never fires on its own here; the stall below is the only look.
+            TeardownWatchdog.PollEvery = Timeout.InfiniteTimeSpan;
+            TeardownWatchdog.Clock = () => now;
 
-            var control = new SlowReparentControl();
+            var control = new SlowReparentControl
+            {
+                Stall = () =>
+                {
+                    now += TimeSpan.FromSeconds(6);
+                    TeardownWatchdog.TickForTests();
+                }
+            };
             configure(control);
             // Not _originalParent: Hold() reads Control.Parent itself, so the control needs a
             // real parent of its own, independent of what the other tests in this fixture use.
@@ -381,12 +570,6 @@ public class DeferredControlDisposalTests
 
             DeferredControlDisposal.Hold(control, () => true, "#9/server9");
 
-            var deadline = Stopwatch.StartNew();
-            while (reports.IsEmpty && deadline.ElapsedMilliseconds < 2000)
-            {
-                Thread.Sleep(10);
-            }
-
             return reports.TryPeek(out string? report) ? report : null;
         }
         finally
@@ -395,14 +578,14 @@ public class DeferredControlDisposalTests
             TeardownWatchdog.Report = originalReport;
             TeardownWatchdog.FirstReportAfter = originalFirst;
             TeardownWatchdog.PollEvery = originalPoll;
+            TeardownWatchdog.Clock = originalClock;
         }
     }
 
     [Test]
     public void AStalledDetachIsReportedAsDetachingNotAsTheWholeParkingStage()
     {
-        string? report = WatchdogStageUnderSimulatedSlowness(
-            c => c.SleepOnDetach = TimeSpan.FromMilliseconds(300));
+        string? report = WatchdogStageUnderSimulatedSlowness(c => c.StallOnDetach = true);
 
         Assert.That(report, Is.Not.Null, "The watchdog never reported the stalled detach.");
         Assert.Multiple(() =>
@@ -418,8 +601,7 @@ public class DeferredControlDisposalTests
         // The one the production log that prompted this cannot rule out: moving an ActiveX
         // control to a different top-level Form, which the holding area is, can force a
         // handle recreation that a same-Form reparent would not.
-        string? report = WatchdogStageUnderSimulatedSlowness(
-            c => c.SleepOnAttach = TimeSpan.FromMilliseconds(300));
+        string? report = WatchdogStageUnderSimulatedSlowness(c => c.StallOnAttach = true);
 
         Assert.That(report, Is.Not.Null, "The watchdog never reported the stalled attach.");
         Assert.Multiple(() =>
@@ -427,6 +609,15 @@ public class DeferredControlDisposalTests
             Assert.That(report, Does.Contain("attaching to the holding area"));
             Assert.That(report, Does.Not.Contain("detaching"));
         });
+    }
+
+    [Test]
+    public void AStalledHideIsReportedAsHiding()
+    {
+        string? report = WatchdogStageUnderSimulatedSlowness(c => c.StallOnHide = true);
+
+        Assert.That(report, Is.Not.Null, "The watchdog never reported the stalled hide.");
+        Assert.That(report, Does.Contain("park: hiding"));
     }
 
     /// <summary>A panel that records the last visibility it was asked for.</summary>

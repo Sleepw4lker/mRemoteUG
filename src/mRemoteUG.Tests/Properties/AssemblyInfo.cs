@@ -38,6 +38,15 @@ using System.Runtime.Versioning;
 // The following GUID is for the ID of the typelib if this project is exposed to COM
 [assembly: Guid("4e9583d3-2b1b-419d-bda5-f06e70e03b50")]
 
+// The whole run on one STA thread, as the real application's UI is. FrmMain.Default is a
+// process-wide singleton whose window belongs to the thread that created it, and Windows destroys
+// that window when the thread ends. Under VSTest (Stryker's runner) the test host's thread is MTA,
+// so NUnit gave each [Apartment(STA)] fixture a thread of its own that ended with the fixture:
+// the main window died with the first fixture that touched it, and later fixtures sent their
+// messages to a dead handle (#436). Microsoft Testing Platform already ran every fixture on one
+// thread. Fixtures keep their own [Apartment(STA)] so that each states what it needs.
+[assembly: NUnit.Framework.Apartment(System.Threading.ApartmentState.STA)]
+
 // Properties\Resources.resx is the neutral resources, in English, as the application's are (CA1824).
 [assembly: NeutralResourcesLanguage("en")]
 

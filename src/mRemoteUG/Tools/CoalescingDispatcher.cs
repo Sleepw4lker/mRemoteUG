@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.ExceptionServices;
 
 namespace mRemoteUG.Tools;
 
@@ -49,7 +50,8 @@ public sealed class CoalescingDispatcher
 
     public CoalescingDispatcher(Action action, SynchronizationContext? context)
     {
-        _action = action ?? throw new ArgumentNullException(nameof(action));
+        ArgumentNullException.ThrowIfNull(action);
+        _action = action;
         _context = context;
     }
 
@@ -107,25 +109,25 @@ public sealed class CoalescingDispatcher
         }
     }
 
+    /// <remarks>
+    /// A run that throws still owes the further run a request made during it asked for: that
+    /// request saw a run outstanding and only set <see cref="_again"/>, so nobody else will
+    /// post for it. Clearing the flag on the way out, as this once did, lost it, and with it a
+    /// PuTTY Profile refresh. So an exception is held until the loop settles, then let out to
+    /// be reported as usual; when more than one run threw, all of them go out together.
+    /// </remarks>
     private void Pump()
     {
+        List<ExceptionDispatchInfo>? failures = null;
         while (true)
         {
             try
             {
                 _action();
             }
-            catch
+            catch (Exception ex)
             {
-                // Leaving _outstanding set would silently stop every later run, so clear the
-                // state before letting the exception out to be reported as usual.
-                lock (_gate)
-                {
-                    _outstanding = false;
-                    _again = false;
-                }
-
-                throw;
+                (failures ??= []).Add(ExceptionDispatchInfo.Capture(ex));
             }
 
             lock (_gate)
@@ -134,11 +136,23 @@ public sealed class CoalescingDispatcher
                 {
                     _outstanding = false;
                     _again = false;
-                    return;
+                    break;
                 }
 
                 _again = false;
             }
         }
+
+        if (failures == null)
+        {
+            return;
+        }
+
+        if (failures.Count == 1)
+        {
+            failures[0].Throw();
+        }
+
+        throw new AggregateException(failures.Select(failure => failure.SourceException));
     }
 }

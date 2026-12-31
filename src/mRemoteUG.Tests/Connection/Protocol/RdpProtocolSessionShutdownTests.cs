@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol;
 using mRemoteUG.Connection.Protocol.RDP;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.UI.Window;
 
 using NUnit.Framework;
@@ -95,7 +96,7 @@ public class RdpProtocolSessionShutdownTests
     {
         _originalTimeout = RdpProtocol.SessionDownTimeout;
         RdpProtocol.SessionDownTimeout = TimeSpan.FromMilliseconds(150);
-        _window = new ConnectionWindow("session shutdown panel");
+        _window = new ConnectionWindow();
         _window.Show();
     }
 
@@ -116,7 +117,7 @@ public class RdpProtocolSessionShutdownTests
         Control control = protocol.HostedControl ?? throw new AssertionException("The protocol hosts no control.");
 
         protocol.Close();
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.Multiple(() =>
         {
@@ -142,7 +143,7 @@ public class RdpProtocolSessionShutdownTests
         Control control = protocol.HostedControl ?? throw new AssertionException("The protocol hosts no control.");
 
         protocol.Close();
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.That(control.IsDisposed, Is.True,
                     "A session that has already gone down must still be disposed.");
@@ -173,7 +174,7 @@ public class RdpProtocolSessionShutdownTests
         Control control = protocol.HostedControl ?? throw new AssertionException("The protocol hosts no control.");
 
         protocol.Close();
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.Multiple(() =>
         {
@@ -194,7 +195,7 @@ public class RdpProtocolSessionShutdownTests
         SessionMidLogon protocol = Host(new SessionMidLogon());
         Control control = protocol.HostedControl ?? throw new AssertionException("The protocol hosts no control.");
         protocol.Close();
-        Pump();
+        MessagePump.UntilIdle();
 
         DeferredControlDisposal.RunOneIdleTurnForTests();
         Assert.That(protocol.DisconnectCalls, Is.Zero, "Disconnected while still logging on.");
@@ -229,25 +230,16 @@ public class RdpProtocolSessionShutdownTests
     private T Host<T>(T protocol) where T : RdpProtocol
     {
         var connectionInfo = new ConnectionInfo { Name = "server1", Hostname = "127.0.0.2" };
-        TabPage tabPage = _window.AddConnectionTab(connectionInfo)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(connectionInfo)
             ?? throw new AssertionException("AddConnectionTab returned no tab page.");
 
         protocol.InterfaceControl = new InterfaceControl(tabPage, protocol, connectionInfo);
         Assert.That(protocol.Initialize(), Is.True,
                     "RdpProtocol.Initialize() failed - no RDP ActiveX control could be created.");
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.That(protocol.InterfaceControl.Controls.OfType<AxHost>().SingleOrDefault(), Is.Not.Null,
                     "No control was hosted in the InterfaceControl, so this test proves nothing.");
         return protocol;
-    }
-
-    private static void Pump()
-    {
-        for (int i = 0; i < 40; i++)
-        {
-            Application.DoEvents();
-            Thread.Sleep(5);
-        }
     }
 }

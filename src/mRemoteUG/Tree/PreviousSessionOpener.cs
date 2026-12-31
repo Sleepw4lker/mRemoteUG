@@ -1,3 +1,4 @@
+using mRemoteUG.App;
 using mRemoteUG.Connection;
 using mRemoteUG.Container;
 using mRemoteUG.UI.Controls;
@@ -28,9 +29,11 @@ public class PreviousSessionOpener : IConnectionTreePostSetupAction
                 // ignore items that have already connected
                 !_connectionInitiator.ActiveConnections.Contains(item.ConstantID));
 
+        using IDisposable oneBox = Runtime.MessageCollector.HoldMessageBoxes();
         foreach (ConnectionInfo connectionInfo in previouslyOpenedConnections)
         {
-            _connectionInitiator.OpenConnection(connectionInfo);
+            // The application starts on the connections Tab, and stays there.
+            _connectionInitiator.OpenConnection(connectionInfo, ConnectionInfo.Force.InBackground);
         }
     }
 }

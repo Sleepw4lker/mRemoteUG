@@ -32,13 +32,27 @@ public partial class ConnectionTreeWindow
         // given a height keeps the 100 it is born with.
         ApplySearchRowMetrics(DeviceDpi);
         SetMenuEventHandlers();
+        ToolStripItems.HideRedundantSeparatorsOnOpening(msMain);
         SetConnectionTreeEventHandlers();
         Settings.Default.PropertyChanged += OnAppSettingsChanged;
-        _searchDebounce.Tick += (o, args) =>
-        {
-            _searchDebounce.Stop();
-            ApplyFiltering();
-        };
+        _searchDebounce.Tick += SearchDebounce_Tick;
+
+        Disposed += ConnectionTreeWindow_Disposed;
+    }
+
+    /// <summary>
+    /// Undoes what the window wired up outside its control tree, which disposing the window
+    /// does not reach.
+    /// </summary>
+    /// <remarks>
+    /// The timer: on exit a queued tick would otherwise search a disposed tree (#352). The
+    /// settings subscription: the static settings object would otherwise keep the disposed
+    /// window alive and rebuild its tree on every change of the filter search setting (#355).
+    /// </remarks>
+    private void ConnectionTreeWindow_Disposed(object? sender, EventArgs e)
+    {
+        _searchDebounce.Dispose();
+        Settings.Default.PropertyChanged -= OnAppSettingsChanged;
     }
 
     /// <summary>
@@ -54,8 +68,32 @@ public partial class ConnectionTreeWindow
     private readonly System.Windows.Forms.Timer _searchDebounce =
         new System.Windows.Forms.Timer { Interval = 250 };
 
+    /// <summary>Whether a search is waiting for the box to settle, that is, whether the timer runs.</summary>
+    internal bool IsSearchPending => _searchDebounce.Enabled;
+
+    /// <summary>The settled search; internal so a test can fire it without a message loop.</summary>
+    internal void SearchDebounce_Tick(object? sender, EventArgs e)
+    {
+        _searchDebounce.Stop();
+
+        // Defence in depth behind disposing the timer: a tick raised from the timer's window
+        // procedure on exit is past the application's exception handler (#350)
+        if (IsDisposed || Disposing)
+        {
+            return;
+        }
+
+        ApplyFiltering();
+    }
+
     private void OnAppSettingsChanged(object? o, PropertyChangedEventArgs propertyChangedEventArgs)
     {
+        // Defence in depth behind the unsubscribe in ConnectionTreeWindow_Disposed (#355)
+        if (IsDisposed || Disposing)
+        {
+            return;
+        }
+
         if (propertyChangedEventArgs.PropertyName == nameof(Settings.UseFilterSearch))
         {
             ConnectionTree.UseFiltering = Settings.Default.UseFilterSearch;
@@ -85,8 +123,7 @@ public partial class ConnectionTreeWindow
     /// The row is docked, so its height is the only thing that has to be given to it - the box
     /// fills what is left of the width beside the glyph. The height is re-derived here on every
     /// pass rather than scaled from its own previous value: a number computed from itself
-    /// compounds every time the framework rescales the control in between, which is the trap
-    /// TheQuickConnectEntryFieldIsRecomputedNotScaled pins for the quick connect field.
+    /// compounds every time the framework rescales the control in between.
     /// <para>
     /// PreferredHeight is the floor because font metrics do not grow linearly with DPI - Segoe
     /// UI 8.25pt measures 13px tall at 96 DPI but 19px at 120 - so a purely DPI-scaled glyph
@@ -125,6 +162,17 @@ public partial class ConnectionTreeWindow
         PerformLayout();
     }
 
+    protected override void OnGotFocus(EventArgs e)
+    {
+        base.OnGotFocus(e);
+
+        // Only reached while no control in the window has had the focus yet; from then on the
+        // focus goes to the one that had it last. Left on the window itself, no key does anything.
+        FocusContent();
+    }
+
+    internal override void FocusContent() => olvConnections.Focus();
+
     /// <remarks>
     /// This window is embedded with TopLevel false, so it is a child window and is sent
     /// WM_DPICHANGED_BEFOREPARENT rather than WM_DPICHANGED. RescaleConstantsForDpi is
@@ -140,7 +188,6 @@ public partial class ConnectionTreeWindow
     private void ApplyLanguage()
     {
         Text = Language.strConnections;
-        TabText = Language.strConnections;
 
         mMenAddConnection.ToolTipText = Language.strAddConnection;
         mMenAddFolder.ToolTipText = Language.strAddFolder;
@@ -163,14 +210,18 @@ public partial class ConnectionTreeWindow
         SetTreePostSetupActions();
         SetConnectionTreeDoubleClickHandlers();
         SetConnectionTreeSingleClickHandlers();
+        olvConnections.MiddleClickHandler =
+            new OpenConnectionClickHandler(_connectionInitiator, ConnectionInfo.Force.InBackground);
         Runtime.ConnectionsService.ConnectionsLoaded += ConnectionsServiceOnConnectionsLoaded;
     }
 
     private void SetTreePostSetupActions()
     {
+        // No folder expander: building the tree already expands each folder its model says
+        // was open, the PuTTY Sessions roots included. The one that ran here only rebuilt the
+        // whole tree a second time to the same result (#385).
         var actions = new List<IConnectionTreePostSetupAction>
         {
-            new PreviouslyOpenedFolderExpander(),
             new RootNodeExpander()
         };
 
@@ -347,23 +398,9 @@ public partial class ConnectionTreeWindow
             olvConnections.SelectedObject = null;
             return;
         }
-        ExpandParentsRecursive(connectionInfo);
-        olvConnections.SelectObject(connectionInfo);
-        olvConnections.EnsureModelVisible(connectionInfo);
-    }
 
-    private void ExpandParentsRecursive(ConnectionInfo connectionInfo)
-    {
-        while (true)
-        {
-            if (connectionInfo?.Parent == null)
-            {
-                return;
-            }
-
-            olvConnections.Expand(connectionInfo.Parent);
-            connectionInfo = connectionInfo.Parent;
-        }
+        // Opens the folders above the match on screen only (#481).
+        olvConnections.RevealSearchMatch(connectionInfo);
     }
 
     private void TvConnections_KeyPress(object? sender, KeyPressEventArgs e)

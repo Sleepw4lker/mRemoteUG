@@ -16,7 +16,12 @@ public class PuttySessionsRegistryProvider : AbstractPuttySessionsProvider
     /// <summary>
     /// Null until <see cref="StartWatcher"/> finds a key to watch, and again after <see cref="StopWatcher"/>.
     /// </summary>
-    private static RegistryKeyChangeWatcher? s_changeWatcher;
+    /// <remarks>
+    /// One per provider, watching that provider's <see cref="SessionsKeyPath"/>. It used to be
+    /// static: a second provider's StartWatcher found the first one's watcher and returned, and
+    /// either provider's StopWatcher stopped both (#386). The application has one provider.
+    /// </remarks>
+    private RegistryKeyChangeWatcher? _changeWatcher;
 
     /// <summary>
     /// The key under HKCU the sessions are read from and watched, PuTTY's own by default.
@@ -144,7 +149,7 @@ public class PuttySessionsRegistryProvider : AbstractPuttySessionsProvider
     /// </remarks>
     public override void StartWatcher()
     {
-        if (s_changeWatcher != null)
+        if (_changeWatcher != null)
         {
             return;
         }
@@ -162,7 +167,7 @@ public class PuttySessionsRegistryProvider : AbstractPuttySessionsProvider
                 }
 
                 watcher.Changed += OnRegistryKeyChanged;
-                s_changeWatcher = watcher;
+                _changeWatcher = watcher;
                 return;
             }
             catch (Exception ex)
@@ -176,8 +181,7 @@ public class PuttySessionsRegistryProvider : AbstractPuttySessionsProvider
         // Nothing to watch is normal when PuTTY is not installed, so this is informational.
         Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg,
             $"PuttySessions.Watcher: no PuTTY registry key found under HKCU\\{SessionsKeyPath}; "
-            + "not watching for session changes.",
-            true);
+            + "not watching for session changes.");
     }
 
     public override void StopWatcher()
@@ -185,14 +189,14 @@ public class PuttySessionsRegistryProvider : AbstractPuttySessionsProvider
         // Note the field is cleared, unlike the watcher this replaced: that one disposed the
         // object but left the field set, so StartWatcher afterwards returned early and the
         // watcher never restarted.
-        if (s_changeWatcher == null)
+        if (_changeWatcher == null)
         {
             return;
         }
 
-        s_changeWatcher.Changed -= OnRegistryKeyChanged;
-        s_changeWatcher.Dispose();
-        s_changeWatcher = null;
+        _changeWatcher.Changed -= OnRegistryKeyChanged;
+        _changeWatcher.Dispose();
+        _changeWatcher = null;
     }
     #endregion
 

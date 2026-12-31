@@ -4,7 +4,10 @@ using System.Globalization;
 using mRemoteUG.Config.Import;
 using mRemoteUG.Connection;
 using mRemoteUG.Container;
+using mRemoteUG.Messages;
 using mRemoteUG.Tools;
+using mRemoteUG.Tree;
+using mRemoteUG.Tree.Root;
 
 namespace mRemoteUG.App;
 
@@ -48,8 +51,43 @@ public static class Import
         }
         catch (Exception ex)
         {
-            Runtime.MessageCollector.AddExceptionMessage("Unable to import file.", ex);
+            Runtime.MessageCollector.AddExceptionMessage("Unable to import file.", ex, MessageBoxKind.UserAction);
         }
+    }
+
+    /// <summary>
+    /// The folder File &gt; Import puts the imported connections in: the selected folder, or the
+    /// folder the selected connection is in, or the connections root when nothing is selected.
+    /// A PuTTY profile or the PuTTY Profiles node counts as nothing selected: that node is rebuilt
+    /// from the registry, the model does not listen to it and the connections file does not
+    /// contain it, so connections imported into it were never saved.
+    /// </summary>
+    public static ContainerInfo DestinationFor(ConnectionInfo? selectedNode, ConnectionTreeModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+
+        if (selectedNode is null || IsInPuttyProfiles(selectedNode))
+        {
+            return model.RootNodes.First();
+        }
+
+        // Every node in the tree is either a container or sits in one, so this is not expected.
+        return selectedNode as ContainerInfo
+            ?? selectedNode.Parent
+            ?? throw new InvalidOperationException("The selected node has no folder to import into.");
+    }
+
+    private static bool IsInPuttyProfiles(ConnectionInfo node)
+    {
+        for (ConnectionInfo? current = node; current != null; current = current.Parent)
+        {
+            if (current is RootPuttySessionsNodeInfo or PuttySessionInfo)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static void HeadlessFileImport(
@@ -58,6 +96,8 @@ public static class Import
         ConnectionsService connectionsService,
         Action<string>? exceptionAction = null)
     {
+        // Held while the import's own dialogs are up, so that no box opens on top of one
+        using (Runtime.MessageCollector.HoldMessageBoxes())
         using (connectionsService.BatchedSavingContext())
         {
             foreach (string fileName in filePaths)
@@ -84,7 +124,8 @@ public static class Import
         switch (extension.ToLowerInvariant())
         {
             case ".xml":
-                return new MRemoteNGXmlImporter(fileName => MiscTools.PasswordDialog(fileName, false));
+                return new MRemoteNGXmlImporter(
+                    fileName => MiscTools.PasswordDialog(fileName, false));
             default:
                 throw new InvalidDataException("Unrecognized file format.");
         }

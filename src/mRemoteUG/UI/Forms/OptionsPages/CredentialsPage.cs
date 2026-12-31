@@ -31,7 +31,7 @@ public sealed partial class CredentialsPage : OptionsPage
 
     public override void LoadSettings()
     {
-        base.SaveSettings();
+        base.LoadSettings();
 
         // ReSharper disable once SwitchStatementMissingSomeCases
         switch (Settings.Default.EmptyCredentials)
@@ -71,8 +71,6 @@ public sealed partial class CredentialsPage : OptionsPage
         Settings.Default.DefaultUsername = txtCredentialsUsername.Text;
         DefaultCredentials.Password = txtCredentialsPassword.Text;
         Settings.Default.DefaultDomain = txtCredentialsDomain.Text;
-
-        Settings.Default.Save();
     }
 
     [SuppressMessage("Style", "IDE1006", Justification = "The name is wired in CredentialsPage.Designer.cs.")]

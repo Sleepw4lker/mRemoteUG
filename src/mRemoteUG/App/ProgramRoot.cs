@@ -1,14 +1,15 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 
 using mRemoteUG.UI;
 using mRemoteUG.UI.Forms;
+using mRemoteUG.UI.TaskDialog;
 
 namespace mRemoteUG.App;
 
 public static class ProgramRoot
 {
-    private static Mutex? s_mutex;
-
     /// <summary>
     /// Logs debug messages for this run without changing what the user has saved.
     /// </summary>
@@ -25,6 +26,13 @@ public static class ProgramRoot
     [STAThread]
     public static int Main(string[] args)
     {
+        // Before everything else: this instance is only here to dump one that hangs, and must
+        // neither touch the log that one holds nor find it as the running instance.
+        if (HangDump.IsRequested(args, out int? hungProcessId))
+        {
+            return HangDump.RunWriter(hungProcessId);
+        }
+
         EnableMixedModeDpiHosting();
 
         // Installed before anything that could fail. Both handlers go on under --selftest too:
@@ -60,7 +68,11 @@ public static class ProgramRoot
 
         if (Settings.Default.SingleInstance)
         {
-            StartApplicationAsSingleInstance();
+            SingleInstanceStartup.Run(SingleInstanceStartup.MutexName,
+                args,
+                instanceLock => StartApplication(instanceLock),
+                ShowArgumentsNotApplied,
+                SwitchToCurrentInstance);
         }
         else
         {
@@ -145,9 +157,12 @@ public static class ProgramRoot
         ToolStripManager.RenderMode = ToolStripManagerRenderMode.System;
     }
 
-    private static void StartApplication()
+    private static void StartApplication(SingleInstanceLock? instanceLock = null)
     {
         ConfigureApplication(Settings.Default.UiTheme);
+        // After ConfigureApplication: FrmMain.Default constructs the form, and no control may
+        // exist before the process-wide switches are set.
+        instanceLock?.ReleaseWhenClosed(FrmMain.Default);
         Application.Run(FrmMain.Default);
 
         // Nothing may be left alive here. An RDP control that is still undisposed when the
@@ -157,24 +172,34 @@ public static class ProgramRoot
         Connection.Protocol.DeferredControlDisposal.DisposeEverythingNow();
     }
 
-    public static void CloseSingletonInstanceMutex()
+    /// <summary>
+    /// Tells the user, on a start that found the instance already running, which of its
+    /// arguments were not applied.
+    /// </summary>
+    /// <remarks>
+    /// This process never runs the application, so nothing has configured it yet, and a task
+    /// dialog needs visual styles. The settings are the user's, as they would be on a start
+    /// that ran.
+    /// </remarks>
+    [SuppressMessage("Performance", "CA1863",
+                     Justification = "The format is a localized resource read at run time; "
+                                     + "a cached CompositeFormat would freeze the UI language.")]
+    private static void ShowArgumentsNotApplied(string content)
     {
-        s_mutex?.Close();
-    }
+        ConfigureApplication(Settings.Default.UiTheme);
 
-    private static void StartApplicationAsSingleInstance()
-    {
-        const string mutexID = "mRemoteUG_SingleInstanceMutex";
-        bool newInstanceCreated;
-        s_mutex = new Mutex(false, mutexID, out newInstanceCreated);
-        if (!newInstanceCreated)
-        {
-            SwitchToCurrentInstance();
-            return;
-        }
-
-        StartApplication();
-        GC.KeepAlive(s_mutex);
+        // Not null: ProductName reads [AssemblyProduct] first, and Properties/AssemblyInfo.cs sets it.
+        string productName = Application.ProductName!;
+        CTaskDialog.MessageBox(
+            productName,
+            string.Format(CultureInfo.CurrentCulture, Language.strAlreadyRunningHeading, productName),
+            content,
+            "",
+            "",
+            "",
+            ETaskDialogButtons.Ok,
+            ESysIcons.Information,
+            ESysIcons.Information);
     }
 
     private static void SwitchToCurrentInstance()

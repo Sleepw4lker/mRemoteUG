@@ -3,26 +3,15 @@ using System.Globalization;
 
 using mRemoteUG.App.Initialization;
 using mRemoteUG.Connection;
+using mRemoteUG.Connection.Protocol;
 using mRemoteUG.Messages;
 using mRemoteUG.Tools.Cmdline;
 
 
 namespace mRemoteUG.App;
 
-public class Startup
+public static class Startup
 {
-    public static Startup Instance { get; } = new Startup();
-
-    // Private, and kept empty on purpose: it is what stops anything but
-    // Instance from constructing a Startup.
-    private Startup()
-    {
-    }
-
-    static Startup()
-    {
-    }
-
     public static void InitializeProgram(MessageCollector messageCollector)
     {
         Debug.Print("---------------------------"
@@ -31,8 +20,8 @@ public class Startup
                     + Convert.ToString(DateTime.Now, CultureInfo.InvariantCulture));
         var startupLogger = new StartupDataLogger(messageCollector);
         startupLogger.LogStartupData();
-        CompatibilityChecker.CheckCompatibility(messageCollector);
         ParseCommandLineArgs(messageCollector);
+        PuttyPasswordHandoff.SweepAtStartup(messageCollector);
         DefaultConnectionInfo.Instance.LoadFrom(Settings.Default, a => "ConDefault" + a);
         DefaultConnectionInheritance.Instance.LoadFrom(Settings.Default, a => "InhDefault" + a);
     }

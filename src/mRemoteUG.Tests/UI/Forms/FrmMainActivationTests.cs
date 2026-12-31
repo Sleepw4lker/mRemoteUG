@@ -3,7 +3,9 @@ using System.Diagnostics.CodeAnalysis;
 using mRemoteUG.App;
 using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.UI.Forms;
+using mRemoteUG.UI.TitleBar;
 using mRemoteUG.UI.Window;
 
 using NUnit.Framework;
@@ -80,7 +82,7 @@ public class FrmMainActivationTests
     [SetUp]
     public void SetUp()
     {
-        _window = new ConnectionWindow("activation panel") { Size = new Size(800, 400) };
+        _window = new ConnectionWindow() { Size = new Size(800, 400) };
         _window.Show();
 
         _originalActiveConnectionWindow = FrmMain.Default.ActiveConnectionWindow;
@@ -97,14 +99,15 @@ public class FrmMainActivationTests
         _fileMenu.MouseDown += (sender, e) => _menuStripButtonsDown.Add(e.Button);
 
         // The main window's handle exists, and no mouse activation is left over from another test.
+        MainWindowThread.RequireTheCallingThread();
         NativeMethods.SendMessage(FrmMain.Default.Handle, WM_ACTIVATEAPP, IntPtr.Zero, IntPtr.Zero);
-        Pump();
+        MessagePump.UntilIdle();
     }
 
     [TearDown]
     public void TearDown()
     {
-        Pump();
+        MessagePump.UntilIdle();
         FrmMain.Default.ActiveConnectionWindow = _originalActiveConnectionWindow;
         _stripForm?.Dispose();
         _window?.Dispose();
@@ -116,7 +119,7 @@ public class FrmMainActivationTests
         CountingPutty putty = Host(new CountingPutty(), "putty");
 
         ActivateByClickOnTheMenuBar();
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.Multiple(() =>
         {
@@ -136,7 +139,7 @@ public class FrmMainActivationTests
         // Alt+Tab, the taskbar, restore: no WM_MOUSEACTIVATE, and WA_ACTIVE.
         FrmMain.Default.OnWindowPosChanged(SWP_NOSIZE | SWP_NOMOVE);
         FrmMain.Default.OnActivate(NativeMethods.WA_ACTIVE, null, Point.Empty);
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.That(putty.FocusCalls, Is.EqualTo(1),
                     "An activation without a click no longer puts the keyboard into the PuTTY session.");
@@ -148,7 +151,7 @@ public class FrmMainActivationTests
         CountingPutty putty = Host(new CountingPutty(), "putty");
 
         FrmMain.Default.OnWindowPosChanged(SWP_NOSIZE | SWP_NOMOVE);
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.That(putty.FocusCalls, Is.EqualTo(1),
                     "A WM_WINDOWPOSCHANGED that no WM_ACTIVATE followed no longer focuses the session.");
@@ -161,7 +164,7 @@ public class FrmMainActivationTests
 
         FrmMain.Default.OnWindowPosChanged(SWP_NOSIZE | SWP_NOMOVE);
         FrmMain.Default.OnActivate(NativeMethods.WA_INACTIVE, null, Point.Empty);
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.That(putty.FocusCalls, Is.Zero,
                     "The PuTTY session was focused after the main window had lost the activation, "
@@ -179,7 +182,7 @@ public class FrmMainActivationTests
 
         FrmMain.Default.OnWindowPosChanged(SWP_NOSIZE | SWP_NOMOVE);
         FrmMain.Default.OnActivate(NativeMethods.WA_CLICKACTIVE, null, Point.Empty);
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.That(putty.FocusCalls, Is.EqualTo(1));
     }
@@ -203,12 +206,12 @@ public class FrmMainActivationTests
     public void AClickOnTheMenuBarWithAPuttySessionSelectedIsLogged()
     {
         Host(new CountingPutty(), "putty");
-        int before = Runtime.MessageCollector.Messages.Count();
+        using var recorder = new MessageRecorder();
 
         ActivateByClickOnTheMenuBar();
-        Pump();
+        MessagePump.UntilIdle();
 
-        string[] logged = Runtime.MessageCollector.Messages.Skip(before)
+        string[] logged = recorder.Messages
                                  .Select(m => m.Text ?? "")
                                  .Where(t => t.StartsWith("Activation:", StringComparison.Ordinal))
                                  .ToArray();
@@ -224,38 +227,82 @@ public class FrmMainActivationTests
     }
 
     /// <summary>
+    /// A menu bar can be wider than its menus, so part of it is empty. A click there is on nothing that
+    /// takes one, and the keyboard belongs in the session, not on the menu bar.
+    /// </summary>
+    [Test]
+    public void AClickOnTheEmptyPartOfTheMenuBarFocusesTheSelectedSession()
+    {
+        CountingPutty putty = Host(new CountingPutty(), "putty");
+        int buttonsDownOnTheStrip = 0;
+        _menuStrip.MouseDown += (_, _) => buttonsDownOnTheStrip++;
+        var beside = new Point(_menuStrip.Width - 5, _menuStrip.Height / 2);
+        Assume.That(_menuStrip.GetItemAt(beside), Is.Null, "The point is on a menu.");
+
+        ActivateByClickOnTheMenuBar(beside);
+        MessagePump.UntilIdle();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(putty.FocusCalls, Is.EqualTo(1),
+                        "The click on the empty part of the menu bar left the keyboard on the menu bar.");
+            Assert.That(buttonsDownOnTheStrip, Is.Zero, "The menu bar was sent a click that is not on a menu.");
+        });
+    }
+
+    /// <summary>
+    /// The free part of the title bar reaches no control, so the keyboard belongs in the session. A
+    /// click on a Tab is left to the strip, or a hosted PuTTY would take the foreground from it.
+    /// </summary>
+    [TestCase(false, 1, TestName = "A click on the caption focuses the selected session")]
+    [TestCase(true, 0, TestName = "A click on a Tab is left to the title bar")]
+    public void AClickOnTheTitleBar(bool onATab, int focusCalls)
+    {
+        CountingPutty putty = Host(new CountingPutty(), "putty");
+        using var form = new Form { ClientSize = new Size(1500, 200) };
+        var strip = new TitleBarStrip { Dock = DockStyle.Top };
+        form.Controls.Add(strip);
+        form.Show();
+        strip.ShowTabsOf(_window);
+        Rectangle tab = strip.TabBounds(_window.Pages.SelectedTab!);
+        var point = new Point(onATab ? tab.Left + tab.Width / 4 : tab.Right + 20, tab.Top + tab.Height / 2);
+        int before = putty.FocusCalls;
+
+        FrmMain.Default.OnActivate(NativeMethods.WA_CLICKACTIVE, strip, strip.PointToScreen(point));
+        MessagePump.UntilIdle();
+
+        Assert.That(putty.FocusCalls - before, Is.EqualTo(focusCalls));
+    }
+
+    /// <summary>
     /// The order the lab measured for a click on <c>msMain</c> from another program: no
     /// <c>WM_MOUSEACTIVATE</c>, then <c>WM_WINDOWPOSCHANGED</c>, then the click activation.
     /// </summary>
     private void ActivateByClickOnTheMenuBar()
     {
+        Rectangle item = _fileMenu.Bounds;
+        ActivateByClickOnTheMenuBar(new Point(item.Left + 5, item.Top + item.Height / 2));
+    }
+
+    /// <param name="point">Where the click is, in the menu bar's coordinates.</param>
+    private void ActivateByClickOnTheMenuBar(Point point)
+    {
         FrmMain.Default.OnWindowPosChanged(SWP_NOSIZE | SWP_NOMOVE);
         NativeMethods.SendMessage(FrmMain.Default.Handle, WM_ACTIVATEAPP, (IntPtr)1, IntPtr.Zero);
-        Rectangle item = _fileMenu.Bounds;
-        FrmMain.Default.OnActivate(NativeMethods.WA_CLICKACTIVE, _menuStrip,
-                                   _menuStrip.PointToScreen(new Point(item.Left + 5, item.Top + item.Height / 2)));
+        FrmMain.Default.OnActivate(NativeMethods.WA_CLICKACTIVE, _menuStrip, _menuStrip.PointToScreen(point));
     }
 
     private T Host<T>(T protocol, string name) where T : ProtocolBase
     {
         var connectionInfo = new ConnectionInfo { Name = name };
-        TabPage tabPage = _window.AddConnectionTab(connectionInfo)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(connectionInfo)
                           ?? throw new AssertionException("AddConnectionTab returned no tab page.");
 
         protocol.InterfaceControl = new InterfaceControl(tabPage, protocol, connectionInfo);
         Assert.That(protocol.Initialize(), Is.True, "ProtocolBase.Initialize() failed.");
-        _window.TabController.SelectedTab = tabPage;
-        Assume.That(_window.TabController.SelectedTab?.Tag, Is.SameAs(protocol.InterfaceControl),
+        _window.Pages.SelectedTab = tabPage;
+        Assume.That(_window.Pages.SelectedTab?.Tag, Is.SameAs(protocol.InterfaceControl),
                     "The hosted session is not the selected Tab's.");
         return protocol;
-    }
-
-    private static void Pump()
-    {
-        for (int i = 0; i < 20; i++)
-        {
-            Application.DoEvents();
-            Thread.Sleep(5);
-        }
     }
 }

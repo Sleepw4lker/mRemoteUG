@@ -4,8 +4,8 @@ namespace mRemoteUG.Config.Settings;
 
 /// <summary>
 /// The arithmetic <see cref="SettingsLoader"/> uses to put the main window back where it was
-/// left: the DPI rescaling of the saved size and toolbar offset, and the correction that keeps
-/// the window on screen.
+/// left: the DPI rescaling of the saved size, and the correction that keeps the window on
+/// screen.
 /// </summary>
 /// <remarks>
 /// Kept apart from <see cref="SettingsLoader"/> only so the tests can reach it: the loader needs
@@ -50,25 +50,6 @@ internal static class MainFormPlacement
 
         return new Size((int)Math.Round(savedSize.Width * targetDpi / (double)savedDpi),
                         (int)Math.Round(savedSize.Height * targetDpi / (double)savedDpi));
-    }
-
-    /// <summary>
-    /// Converts a toolbar offset saved at one DPI into the equivalent offset at the current one.
-    /// </summary>
-    /// <remarks>
-    /// Unlike the window location this really is a measurement - an offset within the main
-    /// window's ToolStripPanel - so it scales. It shares <c>MainFormDpi</c> because both are
-    /// written by the same save.
-    /// </remarks>
-    internal static Point RescaleSavedToolbarLocation(Point saved, int savedDpi, int currentDpi)
-    {
-        if (savedDpi <= 0 || savedDpi == currentDpi)
-        {
-            return saved;
-        }
-
-        return new Point((int)Math.Round(saved.X * currentDpi / (double)savedDpi),
-                         (int)Math.Round(saved.Y * currentDpi / (double)savedDpi));
     }
 
     /// <summary>

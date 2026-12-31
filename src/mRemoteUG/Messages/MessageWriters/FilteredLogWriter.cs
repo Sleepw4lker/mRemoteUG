@@ -4,7 +4,7 @@ using mRemoteUG.Messages.WriterDecorators;
 namespace mRemoteUG.Messages.MessageWriters;
 
 /// <summary>
-/// The text log with the Options -> Notifications -> Logging filter in front of it: the one
+/// The text log with the Options -> Logging filter in front of it: the one
 /// place in the process that writes to the log file.
 /// </summary>
 /// <remarks>
@@ -28,12 +28,11 @@ internal static class FilteredLogWriter
                                        new TextLogMessageWriter(Logger.Instance));
 
     /// <summary>
-    /// Writes to the log only. Callers of this overload have no notification panel or popup to
-    /// reach - they are already outside the collector - so the message is marked
-    /// <see cref="IMessage.OnlyLog"/> to say so.
+    /// Writes to the log only. Callers of this overload are already outside the collector and
+    /// can reach no message box.
     /// </summary>
     internal static void Write(MessageClass messageClass, string text, Exception? exception = null)
     {
-        Instance.Write(new Message(messageClass, text, onlyLog: true, exception));
+        Instance.Write(new Message(messageClass, text, exception));
     }
 }

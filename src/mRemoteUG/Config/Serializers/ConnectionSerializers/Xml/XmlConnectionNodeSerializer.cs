@@ -1,4 +1,3 @@
-using System.Security;
 using System.Xml.Linq;
 
 using mRemoteUG.Connection;
@@ -10,23 +9,16 @@ namespace mRemoteUG.Config.Serializers.Xml;
 // ReSharper disable once InconsistentNaming
 public class XmlConnectionNodeSerializer : ISerializer<ConnectionInfo, XElement>
 {
-    private readonly ICryptographyProvider _cryptographyProvider;
-    private readonly SecureString _encryptionKey;
+    private readonly IConnectionsFileCryptography _fileCryptography;
     private readonly SaveFilter _saveFilter;
 
-    public XmlConnectionNodeSerializer(
-        ICryptographyProvider cryptographyProvider,
-        SecureString encryptionKey,
-        SaveFilter saveFilter)
+    public XmlConnectionNodeSerializer(IConnectionsFileCryptography fileCryptography, SaveFilter saveFilter)
     {
-        ArgumentNullException.ThrowIfNull(cryptographyProvider);
-
-        ArgumentNullException.ThrowIfNull(encryptionKey);
+        ArgumentNullException.ThrowIfNull(fileCryptography);
 
         ArgumentNullException.ThrowIfNull(saveFilter);
 
-        _cryptographyProvider = cryptographyProvider;
-        _encryptionKey = encryptionKey;
+        _fileCryptography = fileCryptography;
         _saveFilter = saveFilter;
     }
 
@@ -50,7 +42,6 @@ public class XmlConnectionNodeSerializer : ISerializer<ConnectionInfo, XElement>
 
         element.Add(new XAttribute("Descr", connectionInfo.Description));
         element.Add(new XAttribute("Icon", connectionInfo.Icon));
-        element.Add(new XAttribute("Panel", connectionInfo.Panel));
         element.Add(new XAttribute("Id", connectionInfo.ConstantID));
 
         element.Add(_saveFilter.SaveUsername
@@ -61,10 +52,10 @@ public class XmlConnectionNodeSerializer : ISerializer<ConnectionInfo, XElement>
             ? new XAttribute("Domain", connectionInfo.Domain)
             : new XAttribute("Domain", ""));
 
-        if (_saveFilter.SavePassword && !connectionInfo.Inheritance.Password)
+        if (_saveFilter.SavePassword && !LeftToInheritance(connectionInfo.Inheritance.Password))
         {
             element.Add(new XAttribute("Password",
-                _cryptographyProvider.Encrypt(connectionInfo.Password, _encryptionKey)));
+                _fileCryptography.EncryptValue("Password", connectionInfo.Password)));
         }
         else
         {
@@ -105,7 +96,6 @@ public class XmlConnectionNodeSerializer : ISerializer<ConnectionInfo, XElement>
         element.Add(new XAttribute("RedirectKeys", connectionInfo.RedirectKeys.ToString().ToLowerInvariant()));
         element.Add(new XAttribute("Connected",
             (connectionInfo.OpenConnections.Count > 0).ToString().ToLowerInvariant()));
-        element.Add(new XAttribute("MacAddress", connectionInfo.MacAddress));
         element.Add(new XAttribute("UserField", connectionInfo.UserField));
         element.Add(new XAttribute("RDGatewayUsageMethod", connectionInfo.RDGatewayUsageMethod));
         element.Add(new XAttribute("RDGatewayHostname", connectionInfo.RDGatewayHostname));
@@ -116,14 +106,26 @@ public class XmlConnectionNodeSerializer : ISerializer<ConnectionInfo, XElement>
             ? new XAttribute("RDGatewayUsername", connectionInfo.RDGatewayUsername)
             : new XAttribute("RDGatewayUsername", ""));
 
-        element.Add(_saveFilter.SavePassword
+        element.Add(_saveFilter.SavePassword && !LeftToInheritance(connectionInfo.Inheritance.RDGatewayPassword)
             ? new XAttribute("RDGatewayPassword",
-                _cryptographyProvider.Encrypt(connectionInfo.RDGatewayPassword, _encryptionKey))
+                _fileCryptography.EncryptValue("RDGatewayPassword", connectionInfo.RDGatewayPassword))
             : new XAttribute("RDGatewayPassword", ""));
 
         element.Add(_saveFilter.SaveDomain
             ? new XAttribute("RDGatewayDomain", connectionInfo.RDGatewayDomain)
             : new XAttribute("RDGatewayDomain", ""));
+    }
+
+    /// <summary>
+    /// Whether a password is left to inheritance, and so written empty: only when the inherit
+    /// flag is on and saved. A copy in each inheriting child would serve nothing and outlive a
+    /// change to the folder's (#389). Without inheritance, as in an export with it left out,
+    /// every flag is written false, so the effective value is written instead, or the
+    /// imported connection would have no password at all (#403).
+    /// </summary>
+    private bool LeftToInheritance(bool inheritanceFlag)
+    {
+        return _saveFilter.SaveInheritance && inheritanceFlag;
     }
 
     private void SetInheritanceAttributes(XContainer element, ConnectionInfo connectionInfo)
@@ -147,7 +149,6 @@ public class XmlConnectionNodeSerializer : ISerializer<ConnectionInfo, XElement>
             element.Add(new XAttribute("InheritDomain",
                 connectionInfo.Inheritance.Domain.ToString().ToLowerInvariant()));
             element.Add(new XAttribute("InheritIcon", connectionInfo.Inheritance.Icon.ToString().ToLowerInvariant()));
-            element.Add(new XAttribute("InheritPanel", connectionInfo.Inheritance.Panel.ToString().ToLowerInvariant()));
             element.Add(new XAttribute("InheritPassword",
                 connectionInfo.Inheritance.Password.ToString().ToLowerInvariant()));
             element.Add(new XAttribute("InheritPort", connectionInfo.Inheritance.Port.ToString().ToLowerInvariant()));
@@ -189,8 +190,6 @@ public class XmlConnectionNodeSerializer : ISerializer<ConnectionInfo, XElement>
                 connectionInfo.Inheritance.RDPAlertIdleTimeout.ToString().ToLowerInvariant()));
             element.Add(new XAttribute("InheritLoadBalanceInfo",
                 connectionInfo.Inheritance.LoadBalanceInfo.ToString().ToLowerInvariant()));
-            element.Add(new XAttribute("InheritMacAddress",
-                connectionInfo.Inheritance.MacAddress.ToString().ToLowerInvariant()));
             element.Add(new XAttribute("InheritUserField",
                 connectionInfo.Inheritance.UserField.ToString().ToLowerInvariant()));
             element.Add(new XAttribute("InheritRDGatewayUsageMethod",
@@ -218,7 +217,6 @@ public class XmlConnectionNodeSerializer : ISerializer<ConnectionInfo, XElement>
             element.Add(new XAttribute("InheritEnableDesktopComposition", falseString));
             element.Add(new XAttribute("InheritDomain", falseString));
             element.Add(new XAttribute("InheritIcon", falseString));
-            element.Add(new XAttribute("InheritPanel", falseString));
             element.Add(new XAttribute("InheritPassword", falseString));
             element.Add(new XAttribute("InheritPort", falseString));
             element.Add(new XAttribute("InheritProtocol", falseString));
@@ -240,7 +238,6 @@ public class XmlConnectionNodeSerializer : ISerializer<ConnectionInfo, XElement>
             element.Add(new XAttribute("InheritRDPMinutesToIdleTimeout", falseString));
             element.Add(new XAttribute("InheritRDPAlertIdleTimeout", falseString));
             element.Add(new XAttribute("InheritLoadBalanceInfo", falseString));
-            element.Add(new XAttribute("InheritMacAddress", falseString));
             element.Add(new XAttribute("InheritUserField", falseString));
             element.Add(new XAttribute("InheritRDGatewayUsageMethod", falseString));
             element.Add(new XAttribute("InheritRDGatewayHostname", falseString));

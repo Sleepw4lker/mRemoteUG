@@ -138,6 +138,36 @@ public class PuttySessionsManagerTests
     }
 
     [Test]
+    public void ARefreshThatChangesSessionsIsAnnouncedOnceAfterSorting()
+    {
+        _scratch.AddSession("beta", ("HostName", "b"));
+        _manager.AddSessions();
+        var seen = new List<string[]>();
+        _manager.PuttySessionsRefreshed += (sender, args) =>
+            seen.Add(_provider.RootInfo.Children.Select(c => c.Name).ToArray());
+
+        _scratch.AddSession("zeta", ("HostName", "z"));
+        _scratch.AddSession("alpha", ("HostName", "a"));
+        _scratch.DeleteSession("beta");
+        _manager.AddSessions();
+
+        Assert.That(seen, Is.EqualTo(new[] { s_alphaZetaArguments }));
+    }
+
+    [Test]
+    public void ARefreshThatChangesNothingIsNotAnnounced()
+    {
+        _scratch.AddSession("alpha", ("HostName", "a"));
+        _manager.AddSessions();
+        int raised = 0;
+        _manager.PuttySessionsRefreshed += (sender, args) => raised++;
+
+        _manager.AddSessions();
+
+        Assert.That(raised, Is.Zero);
+    }
+
+    [Test]
     public void AChangeBeforeTheWatcherStartsRefreshesNothing()
     {
         _scratch.AddSession("alpha", ("HostName", "a"));

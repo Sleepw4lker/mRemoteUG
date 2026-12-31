@@ -36,6 +36,27 @@ public class ConnectionInfoInheritanceTests
         Assert.That(AllInheritancePropertiesAreTrue(), Is.True);
     }
 
+    /// <summary>
+    /// "Inherit everything" reads as set only while every flag is: one flag off clears it.
+    /// </summary>
+    [Test]
+    public void EverythingIsInheritedOnlyWhileEveryFlagIsSet()
+    {
+        _inheritance.TurnOnInheritanceCompletely();
+        bool allOn = _inheritance.EverythingInherited;
+        _inheritance.Username = false;
+        bool oneOff = _inheritance.EverythingInherited;
+        _inheritance.TurnOffInheritanceCompletely();
+        bool allOff = _inheritance.EverythingInherited;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(allOn, Is.True);
+            Assert.That(oneOff, Is.False);
+            Assert.That(allOff, Is.False);
+        });
+    }
+
     [Test]
     public void DisableInheritanceTurnsOffAllInheritance()
     {

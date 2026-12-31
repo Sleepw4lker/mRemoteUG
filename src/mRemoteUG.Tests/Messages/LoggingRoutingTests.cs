@@ -6,7 +6,7 @@ using NUnit.Framework;
 namespace mRemoteUG.Tests.Messages;
 
 /// <summary>
-/// Keeps the rule that everything logged goes through the Options -> Notifications filter.
+/// Keeps the rule that everything logged goes through the Options -> Logging filter.
 /// </summary>
 /// <remarks>
 /// The filter is applied by a decorator in front of the text log writer, so any code that
@@ -45,7 +45,7 @@ public class LoggingRoutingTests
                         .ToArray();
 
         Assert.That(offenders, Is.Empty,
-                    "These write to the log sink directly and so ignore Options -> Notifications -> Logging: " +
+                    "These write to the log sink directly and so ignore Options -> Logging: " +
                     string.Join(", ", offenders) + ". Write through FilteredLogWriter instead, which applies " +
                     "the same filter as the message collector and is safe to call from any thread. Only " +
                     string.Join(" and ", s_sanctionedDirectCallers.Select(c => $"{c.File} ({c.Reason})")) +

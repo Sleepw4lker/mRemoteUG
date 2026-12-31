@@ -66,27 +66,6 @@ public class ContainerInfoTests
     }
 
     [Test]
-    public void RemoveRangeRemovesAllIndicatedItems()
-    {
-        ConnectionInfo[] collection = new[] { _con1, _con2, new ContainerInfo() };
-        _containerInfo.AddChildRange(collection);
-        _containerInfo.RemoveChildRange(collection);
-        Assert.That(
-            _containerInfo.Children,
-            Does.Not.Contains(collection[0]).And.Not.Contains(collection[1]).And.Not.Contains(collection[2]));
-    }
-
-    [Test]
-    public void RemoveRangeDoesNotRemoveUntargetedMembers()
-    {
-        ConnectionInfo[] collection = new[] { _con1, _con2, new ContainerInfo() };
-        _containerInfo.AddChildRange(collection);
-        _containerInfo.AddChild(_con3);
-        _containerInfo.RemoveChildRange(collection);
-        Assert.That(_containerInfo.Children, Does.Contain(_con3));
-    }
-
-    [Test]
     public void AddingChildTriggersCollectionChangedEvent()
     {
         bool wasCalled = false;
@@ -496,6 +475,18 @@ public class ContainerInfoTests
         _containerInfo.AddChildRange(new[] { _con1, _con2, _con3 });
         _containerInfo.SetChildBelow(_con3, _con1);
         Assert.That(_containerInfo.Children, Is.EqualTo(new[] { _con1, _con3, _con2 }));
+    }
+
+    /// <summary>
+    /// "Above" a node that is not a child of this container is read as above everything: the
+    /// child moves to the top.
+    /// </summary>
+    [Test]
+    public void SetChildAboveANodeThatIsNotAChildMovesTheChildToTheTop()
+    {
+        _containerInfo.AddChildRange(new[] { _con1, _con2, _con3 });
+        _containerInfo.SetChildAbove(_con3, new ConnectionInfo { Name = "elsewhere" });
+        Assert.That(_containerInfo.Children, Is.EqualTo(new[] { _con3, _con1, _con2 }));
     }
 
     [Test]

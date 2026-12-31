@@ -1,8 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 
-using mRemoteUG.App;
 using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol.RDP;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.UI.Window;
 
 using NUnit.Framework;
@@ -43,7 +43,7 @@ public class ProtocolBaseHostedControlSizingTests
     [SetUp]
     public void Setup()
     {
-        _window = new ConnectionWindow("sizing panel");
+        _window = new ConnectionWindow();
         _window.Show();
     }
 
@@ -58,7 +58,7 @@ public class ProtocolBaseHostedControlSizingTests
     public void TheRdpControlStillFillsItsInterfaceControlAfterTheWindowIsResized()
     {
         var connectionInfo = new ConnectionInfo { Name = "server1", Hostname = "127.0.0.2" };
-        TabPage tabPage = _window.AddConnectionTab(connectionInfo)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(connectionInfo)
             ?? throw new AssertionException("AddConnectionTab returned no tab page.");
 
         _protocol = new RdpProtocol();
@@ -67,7 +67,7 @@ public class ProtocolBaseHostedControlSizingTests
 
         Assert.That(_protocol.Initialize(), Is.True,
                     "RdpProtocol.Initialize() failed - no RDP ActiveX control could be created.");
-        Pump();
+        MessagePump.UntilIdle();
 
         // OfType rather than the single child it used to be: the InterfaceControl now also
         // holds the themed connecting overlay (see ConnectingOverlay).
@@ -77,7 +77,7 @@ public class ProtocolBaseHostedControlSizingTests
         Size sizeBefore = rdpControl.Size;
 
         _window.Size = new Size(_window.Width + 160, _window.Height + 120);
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.Multiple(() =>
         {
@@ -118,7 +118,7 @@ public class ProtocolBaseHostedControlSizingTests
             Opacity = 0,
             ShowInTaskbar = false,
         };
-        var window = new ConnectionWindow("follow panel")
+        var window = new ConnectionWindow()
         {
             TopLevel = false,
             FormBorderStyle = FormBorderStyle.None,
@@ -129,29 +129,28 @@ public class ProtocolBaseHostedControlSizingTests
         window.Show();
 
         var connectionInfo = new ConnectionInfo { Name = "server2", Hostname = "127.0.0.3" };
-        TabPage tabPage = window.AddConnectionTab(connectionInfo)
+        ConnectionTabPage tabPage = window.AddConnectionTab(connectionInfo)
             ?? throw new AssertionException("AddConnectionTab returned no tab page.");
         _protocol = new RdpProtocol();
         var interfaceControl = new InterfaceControl(tabPage, _protocol, connectionInfo);
         _protocol.InterfaceControl = interfaceControl;
         Assert.That(_protocol.Initialize(), Is.True,
                     "RdpProtocol.Initialize() failed - no RDP ActiveX control could be created.");
-        Pump();
+        MessagePump.UntilIdle();
 
         AxHost rdpControl = interfaceControl.Controls.OfType<AxHost>().SingleOrDefault()
                             ?? throw new AssertionException("No control was hosted in the InterfaceControl.");
         Size windowBefore = window.Size;
         Size controlBefore = rdpControl.Size;
-        int messagesBefore = Runtime.MessageCollector.Messages.Count();
+        using var recorder = new MessageRecorder();
 
-        // What the DPI follow-up does to a connection window: a larger font, then the tab strip
-        // re-measured for the new DPI, as FrmMain does once the change has settled.
+        // What the DPI follow-up does to a connection window: a larger font; and a page that
+        // loses a few pixels while its window keeps its size, as it did when the Tabs were in it.
         host.Font = new Font("Segoe UI", 12f);
-        window.RefreshTabMetrics(192);
-        Pump();
+        window.Pages.Padding = new Padding(0, 12, 0, 0);
+        MessagePump.UntilIdle();
 
-        string[] followed = Runtime.MessageCollector.Messages
-                                   .Skip(messagesBefore)
+        string[] followed = recorder.Messages
                                    .Select(m => m.Text)
                                    .Where(t => t.Contains("following the hosted control at", StringComparison.Ordinal))
                                    .ToArray();
@@ -166,14 +165,5 @@ public class ProtocolBaseHostedControlSizingTests
                         "The hosted control's new size never reached the session resize, so the session " +
                         "would keep the old one and mstscax would show scrollbars.");
         });
-    }
-
-    private static void Pump()
-    {
-        for (int i = 0; i < 40; i++)
-        {
-            Application.DoEvents();
-            Thread.Sleep(5);
-        }
     }
 }

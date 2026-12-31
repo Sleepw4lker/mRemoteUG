@@ -109,42 +109,6 @@ namespace mRemoteUG {
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("True")]
-        public bool SwitchToMCOnInformation {
-            get {
-                return ((bool)(this["SwitchToMCOnInformation"]));
-            }
-            set {
-                this["SwitchToMCOnInformation"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("True")]
-        public bool SwitchToMCOnWarning {
-            get {
-                return ((bool)(this["SwitchToMCOnWarning"]));
-            }
-            set {
-                this["SwitchToMCOnWarning"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("True")]
-        public bool SwitchToMCOnError {
-            get {
-                return ((bool)(this["SwitchToMCOnError"]));
-            }
-            set {
-                this["SwitchToMCOnError"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("False")]
         public bool LoadConsFromCustomLocation {
             get {
@@ -577,54 +541,6 @@ namespace mRemoteUG {
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("True")]
-        public bool QuickyTBVisible {
-            get {
-                return ((bool)(this["QuickyTBVisible"]));
-            }
-            set {
-                this["QuickyTBVisible"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("3, 24")]
-        public global::System.Drawing.Point QuickyTBLocation {
-            get {
-                return ((global::System.Drawing.Point)(this["QuickyTBLocation"]));
-            }
-            set {
-                this["QuickyTBLocation"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("Top")]
-        public string QuickyTBParentDock {
-            get {
-                return ((string)(this["QuickyTBParentDock"]));
-            }
-            set {
-                this["QuickyTBParentDock"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool ResetToolbars {
-            get {
-                return ((bool)(this["ResetToolbars"]));
-            }
-            set {
-                this["ResetToolbars"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("False")]
         public bool InhDefaultCacheBitmaps {
             get {
@@ -878,18 +794,6 @@ namespace mRemoteUG {
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool InhDefaultPanel {
-            get {
-                return ((bool)(this["InhDefaultPanel"]));
-            }
-            set {
-                this["InhDefaultPanel"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
         public bool SetHostnameLikeDisplayName {
             get {
                 return ((bool)(this["SetHostnameLikeDisplayName"]));
@@ -908,30 +812,6 @@ namespace mRemoteUG {
             }
             set {
                 this["DoubleClickOnTabClosesIt"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool ReconnectOnDisconnect {
-            get {
-                return ((bool)(this["ReconnectOnDisconnect"]));
-            }
-            set {
-                this["ReconnectOnDisconnect"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool AlwaysShowPanelSelectionDlg {
-            get {
-                return ((bool)(this["AlwaysShowPanelSelectionDlg"]));
-            }
-            set {
-                this["AlwaysShowPanelSelectionDlg"] = value;
             }
         }
         
@@ -980,30 +860,6 @@ namespace mRemoteUG {
             }
             set {
                 this["InhDefaultRDPAuthenticationLevel"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("")]
-        public string ConDefaultMacAddress {
-            get {
-                return ((string)(this["ConDefaultMacAddress"]));
-            }
-            set {
-                this["ConDefaultMacAddress"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool InhDefaultMacAddress {
-            get {
-                return ((bool)(this["InhDefaultMacAddress"]));
-            }
-            set {
-                this["InhDefaultMacAddress"] = value;
             }
         }
         
@@ -1370,32 +1226,6 @@ namespace mRemoteUG {
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        [global::System.Configuration.SettingsManageabilityAttribute(global::System.Configuration.SettingsManageability.Roaming)]
-        public bool AlwaysShowPanelTabs {
-            get {
-                return ((bool)(this["AlwaysShowPanelTabs"]));
-            }
-            set {
-                this["AlwaysShowPanelTabs"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        [global::System.Configuration.SettingsManageabilityAttribute(global::System.Configuration.SettingsManageability.Roaming)]
-        public bool IdentifyQuickConnectTabs {
-            get {
-                return ((bool)(this["IdentifyQuickConnectTabs"]));
-            }
-            set {
-                this["IdentifyQuickConnectTabs"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("True")]
         public bool ShowConfigHelpText {
             get {
@@ -1403,18 +1233,6 @@ namespace mRemoteUG {
             }
             set {
                 this["ShowConfigHelpText"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("")]
-        public string PuttySavedSessionsPanel {
-            get {
-                return ((string)(this["PuttySavedSessionsPanel"]));
-            }
-            set {
-                this["PuttySavedSessionsPanel"] = value;
             }
         }
         
@@ -1468,19 +1286,6 @@ namespace mRemoteUG {
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("RDP")]
-        [global::System.Configuration.SettingsManageabilityAttribute(global::System.Configuration.SettingsManageability.Roaming)]
-        public string QuickConnectProtocol {
-            get {
-                return ((string)(this["QuickConnectProtocol"]));
-            }
-            set {
-                this["QuickConnectProtocol"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("False")]
         public bool ShowCompleteConsPathInTitle {
             get {
@@ -1514,7 +1319,79 @@ namespace mRemoteUG {
                 this["EncryptionKeyDerivationIterations"] = value;
             }
         }
-        
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("3.0")]
+        public string ConnectionFileFormat {
+            get {
+                return ((string)(this["ConnectionFileFormat"]));
+            }
+            set {
+                this["ConnectionFileFormat"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("Ask")]
+        public string ConnectionFileUpgradePolicy {
+            get {
+                return ((string)(this["ConnectionFileUpgradePolicy"]));
+            }
+            set {
+                this["ConnectionFileUpgradePolicy"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string ConnectionFileNeverUpgrade {
+            get {
+                return ((string)(this["ConnectionFileNeverUpgrade"]));
+            }
+            set {
+                this["ConnectionFileNeverUpgrade"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string ConnectionFileObfuscationShown {
+            get {
+                return ((string)(this["ConnectionFileObfuscationShown"]));
+            }
+            set {
+                this["ConnectionFileObfuscationShown"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("210000")]
+        public int ConnectionFileKdfIterations {
+            get {
+                return ((int)(this["ConnectionFileKdfIterations"]));
+            }
+            set {
+                this["ConnectionFileKdfIterations"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool ConnectionFilePerValueEncryption {
+            get {
+                return ((bool)(this["ConnectionFilePerValueEncryption"]));
+            }
+            set {
+                this["ConnectionFilePerValueEncryption"] = value;
+            }
+        }
+
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("Dynamic")]
@@ -1649,102 +1526,6 @@ namespace mRemoteUG {
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool NotificationPanelWriterWriteDebugMsgs {
-            get {
-                return ((bool)(this["NotificationPanelWriterWriteDebugMsgs"]));
-            }
-            set {
-                this["NotificationPanelWriterWriteDebugMsgs"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool NotificationPanelWriterWriteInfoMsgs {
-            get {
-                return ((bool)(this["NotificationPanelWriterWriteInfoMsgs"]));
-            }
-            set {
-                this["NotificationPanelWriterWriteInfoMsgs"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("True")]
-        public bool NotificationPanelWriterWriteWarningMsgs {
-            get {
-                return ((bool)(this["NotificationPanelWriterWriteWarningMsgs"]));
-            }
-            set {
-                this["NotificationPanelWriterWriteWarningMsgs"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("True")]
-        public bool NotificationPanelWriterWriteErrorMsgs {
-            get {
-                return ((bool)(this["NotificationPanelWriterWriteErrorMsgs"]));
-            }
-            set {
-                this["NotificationPanelWriterWriteErrorMsgs"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool PopupMessageWriterWriteDebugMsgs {
-            get {
-                return ((bool)(this["PopupMessageWriterWriteDebugMsgs"]));
-            }
-            set {
-                this["PopupMessageWriterWriteDebugMsgs"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool PopupMessageWriterWriteInfoMsgs {
-            get {
-                return ((bool)(this["PopupMessageWriterWriteInfoMsgs"]));
-            }
-            set {
-                this["PopupMessageWriterWriteInfoMsgs"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool PopupMessageWriterWriteWarningMsgs {
-            get {
-                return ((bool)(this["PopupMessageWriterWriteWarningMsgs"]));
-            }
-            set {
-                this["PopupMessageWriterWriteWarningMsgs"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool PopupMessageWriterWriteErrorMsgs {
-            get {
-                return ((bool)(this["PopupMessageWriterWriteErrorMsgs"]));
-            }
-            set {
-                this["PopupMessageWriterWriteErrorMsgs"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("True")]
         public bool LogToApplicationDirectory {
             get {
@@ -1793,18 +1574,6 @@ namespace mRemoteUG {
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("General")]
-        public string ConDefaultPanel {
-            get {
-                return ((string)(this["ConDefaultPanel"]));
-            }
-            set {
-                this["ConDefaultPanel"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("True")]
         public bool SaveConnectionsAfterEveryEdit {
             get {
@@ -1830,18 +1599,6 @@ namespace mRemoteUG {
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool LockToolbars {
-            get {
-                return ((bool)(this["LockToolbars"]));
-            }
-            set {
-                this["LockToolbars"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
         public bool RdpLoadBalanceInfoUseUtf8 {
             get {
                 return ((bool)(this["RdpLoadBalanceInfoUseUtf8"]));
@@ -1853,109 +1610,25 @@ namespace mRemoteUG {
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool CreateEmptyPanelOnStartUp {
+        [global::System.Configuration.DefaultSettingValueAttribute("0")]
+        public int ConnectionsTabTreeSharePermille {
             get {
-                return ((bool)(this["CreateEmptyPanelOnStartUp"]));
+                return ((int)(this["ConnectionsTabTreeSharePermille"]));
             }
             set {
-                this["CreateEmptyPanelOnStartUp"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("General")]
-        public string StartUpPanelName {
-            get {
-                return ((string)(this["StartUpPanelName"]));
-            }
-            set {
-                this["StartUpPanelName"] = value;
+                this["ConnectionsTabTreeSharePermille"] = value;
             }
         }
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool OverrideFIPSCheck {
+        public bool PuttySavedSessionsExpanded {
             get {
-                return ((bool)(this["OverrideFIPSCheck"]));
+                return ((bool)(this["PuttySavedSessionsExpanded"]));
             }
             set {
-                this["OverrideFIPSCheck"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("0")]
-        public int MainLayoutLeftColumnWidth {
-            get {
-                return ((int)(this["MainLayoutLeftColumnWidth"]));
-            }
-            set {
-                this["MainLayoutLeftColumnWidth"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("0")]
-        public int MainLayoutTreeSharePermille {
-            get {
-                return ((int)(this["MainLayoutTreeSharePermille"]));
-            }
-            set {
-                this["MainLayoutTreeSharePermille"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("0")]
-        public int MainLayoutNotificationsSharePermille {
-            get {
-                return ((int)(this["MainLayoutNotificationsSharePermille"]));
-            }
-            set {
-                this["MainLayoutNotificationsSharePermille"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("True")]
-        public bool MainLayoutShowTree {
-            get {
-                return ((bool)(this["MainLayoutShowTree"]));
-            }
-            set {
-                this["MainLayoutShowTree"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("True")]
-        public bool MainLayoutShowConfig {
-            get {
-                return ((bool)(this["MainLayoutShowConfig"]));
-            }
-            set {
-                this["MainLayoutShowConfig"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("False")]
-        public bool MainLayoutShowNotifications {
-            get {
-                return ((bool)(this["MainLayoutShowNotifications"]));
-            }
-            set {
-                this["MainLayoutShowNotifications"] = value;
+                this["PuttySavedSessionsExpanded"] = value;
             }
         }
     }

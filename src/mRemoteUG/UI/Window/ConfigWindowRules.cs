@@ -187,6 +187,46 @@ internal static class ConfigWindowRules
     }
 
     /// <summary>
+    /// The settings that only mean something on RDP, which the root and the other protocols hide.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="AbstractConnectionRecord.SoundQuality"/> stays last: the root spreads all but it, so its
+    /// list keeps the order it always had.
+    /// </remarks>
+    private static readonly string[] s_rdpOnlyProperties =
+    [
+        nameof(ConnectionInfo.CacheBitmaps),
+        nameof(ConnectionInfo.Colors),
+        nameof(ConnectionInfo.DisplayThemes),
+        nameof(ConnectionInfo.DisplayWallpaper),
+        nameof(ConnectionInfo.EnableFontSmoothing),
+        nameof(ConnectionInfo.EnableDesktopComposition),
+        nameof(ConnectionInfo.Domain),
+        nameof(ConnectionInfo.RDGatewayDomain),
+        nameof(ConnectionInfo.RDGatewayHostname),
+        nameof(ConnectionInfo.RDGatewayPassword),
+        nameof(ConnectionInfo.RDGatewayUsageMethod),
+        nameof(ConnectionInfo.RDGatewayUseConnectionCredentials),
+        nameof(ConnectionInfo.RDGatewayUsername),
+        nameof(ConnectionInfo.RDPAuthenticationLevel),
+        nameof(ConnectionInfo.RDPMinutesToIdleTimeout),
+        nameof(ConnectionInfo.RDPAlertIdleTimeout),
+        nameof(ConnectionInfo.LoadBalanceInfo),
+        nameof(ConnectionInfo.RedirectDiskDrives),
+        nameof(ConnectionInfo.RedirectKeys),
+        nameof(ConnectionInfo.RedirectPorts),
+        nameof(ConnectionInfo.RedirectPrinters),
+        nameof(ConnectionInfo.RedirectSmartCards),
+        nameof(ConnectionInfo.RedirectClipboard),
+        nameof(ConnectionInfo.RedirectSound),
+        nameof(ConnectionInfo.Resolution),
+        nameof(ConnectionInfo.AutomaticResize),
+        nameof(ConnectionInfo.UseConsoleSession),
+        nameof(ConnectionInfo.UseCredSsp),
+        nameof(ConnectionInfo.SoundQuality),
+    ];
+
+    /// <summary>
     /// The names of the properties the grid hides while it shows <paramref name="selectedObject"/>.
     /// </summary>
     /// <remarks>
@@ -194,377 +234,167 @@ internal static class ConfigWindowRules
     /// </remarks>
     internal static string[] HiddenProperties(object? selectedObject)
     {
-        var strHide = new List<string>();
-        var o = selectedObject as RootNodeInfo;
-        if (o != null)
+        if (selectedObject is RootNodeInfo rootInfo)
         {
-            RootNodeInfo rootInfo = o;
-            if (rootInfo.Type == RootNodeType.PuttySessions)
-            {
-                strHide.Add("Password");
-            }
-            strHide.Add("CacheBitmaps");
-            strHide.Add("Colors");
-            strHide.Add("DisplayThemes");
-            strHide.Add("DisplayWallpaper");
-            strHide.Add("EnableFontSmoothing");
-            strHide.Add("EnableDesktopComposition");
-            strHide.Add("Domain");
-            strHide.Add("RDGatewayDomain");
-            strHide.Add("RDGatewayHostname");
-            strHide.Add("RDGatewayPassword");
-            strHide.Add("RDGatewayUsageMethod");
-            strHide.Add("RDGatewayUseConnectionCredentials");
-            strHide.Add("RDGatewayUsername");
-            strHide.Add("RDPAuthenticationLevel");
-            strHide.Add("RDPMinutesToIdleTimeout");
-            strHide.Add("RDPAlertIdleTimeout");
-            strHide.Add("LoadBalanceInfo");
-            strHide.Add("RedirectDiskDrives");
-            strHide.Add("RedirectKeys");
-            strHide.Add("RedirectPorts");
-            strHide.Add("RedirectPrinters");
-            strHide.Add("RedirectSmartCards");
-            strHide.Add("RedirectClipboard");
-            strHide.Add("RedirectSound");
-            strHide.Add("Resolution");
-            strHide.Add("AutomaticResize");
-            strHide.Add("UseConsoleSession");
-            strHide.Add("UseCredSsp");
-            strHide.Add("Icon");
-            strHide.Add("Panel");
-            strHide.Add("Hostname");
-            strHide.Add("Username");
-            strHide.Add("Protocol");
-            strHide.Add("Port");
-            strHide.Add("PuttySession");
-            strHide.Add("MacAddress");
-            strHide.Add("UserField");
-            strHide.Add("Description");
-            strHide.Add("SoundQuality");
+            return RootHiddenProperties(rootInfo);
         }
-        else if (selectedObject is ConnectionInfo)
+
+        if (selectedObject is not ConnectionInfo conI)
         {
-            var conI = (ConnectionInfo)selectedObject;
-            // Each protocol shows only the properties that apply to it.
-            // RDP keeps its conditional sub-property rules; the PuTTY-driven protocols
-            // hide the RDP-specific settings wholesale.
-            switch (conI.Protocol)
-            {
-                case ProtocolType.RDP:
-                    strHide.Add("PuttySession");
-                    if (conI.RDPMinutesToIdleTimeout <= 0)
-                    {
-                        strHide.Add("RDPAlertIdleTimeout");
-                    }
-                    if (conI.RDGatewayUsageMethod == RdpProtocol.RDGatewayUsageMethod.Never)
-                    {
-                        strHide.Add("RDGatewayDomain");
-                        strHide.Add("RDGatewayHostname");
-                        strHide.Add("RDGatewayPassword");
-                        strHide.Add("RDGatewayUseConnectionCredentials");
-                        strHide.Add("RDGatewayUsername");
-                    }
-                    else if (conI.RDGatewayUseConnectionCredentials
-                             == RdpProtocol.RDGatewayUseConnectionCredentials.Yes)
-                    {
-                        strHide.Add("RDGatewayDomain");
-                        strHide.Add("RDGatewayPassword");
-                        strHide.Add("RDGatewayUsername");
-                    }
-                    if (!(conI.Resolution == RdpProtocol.RDPResolutions.FitToWindow
-                          || conI.Resolution == RdpProtocol.RDPResolutions.Fullscreen))
-                    {
-                        strHide.Add("AutomaticResize");
-                    }
-                    if (conI.RedirectSound != RdpProtocol.RDPSounds.BringToThisComputer)
-                    {
-                        strHide.Add("SoundQuality");
-                    }
-                    break;
-                case ProtocolType.SSH1:
-                case ProtocolType.SSH2:
-                    strHide.Add("CacheBitmaps");
-                    strHide.Add("Colors");
-                    strHide.Add("DisplayThemes");
-                    strHide.Add("DisplayWallpaper");
-                    strHide.Add("EnableFontSmoothing");
-                    strHide.Add("EnableDesktopComposition");
-                    strHide.Add("Domain");
-                    strHide.Add("RDGatewayDomain");
-                    strHide.Add("RDGatewayHostname");
-                    strHide.Add("RDGatewayPassword");
-                    strHide.Add("RDGatewayUsageMethod");
-                    strHide.Add("RDGatewayUseConnectionCredentials");
-                    strHide.Add("RDGatewayUsername");
-                    strHide.Add("RDPAuthenticationLevel");
-                    strHide.Add("RDPMinutesToIdleTimeout");
-                    strHide.Add("RDPAlertIdleTimeout");
-                    strHide.Add("LoadBalanceInfo");
-                    strHide.Add("RedirectDiskDrives");
-                    strHide.Add("RedirectKeys");
-                    strHide.Add("RedirectPorts");
-                    strHide.Add("RedirectPrinters");
-                    strHide.Add("RedirectSmartCards");
-                    strHide.Add("RedirectClipboard");
-                    strHide.Add("RedirectSound");
-                    strHide.Add("Resolution");
-                    strHide.Add("AutomaticResize");
-                    strHide.Add("UseConsoleSession");
-                    strHide.Add("UseCredSsp");
-                    strHide.Add("SoundQuality");
-                    break;
-                case ProtocolType.Telnet:
-                case ProtocolType.Rlogin:
-                case ProtocolType.RAW:
-                    strHide.Add("CacheBitmaps");
-                    strHide.Add("Colors");
-                    strHide.Add("DisplayThemes");
-                    strHide.Add("DisplayWallpaper");
-                    strHide.Add("EnableFontSmoothing");
-                    strHide.Add("EnableDesktopComposition");
-                    strHide.Add("Domain");
-                    strHide.Add("RDGatewayDomain");
-                    strHide.Add("RDGatewayHostname");
-                    strHide.Add("RDGatewayPassword");
-                    strHide.Add("RDGatewayUsageMethod");
-                    strHide.Add("RDGatewayUseConnectionCredentials");
-                    strHide.Add("RDGatewayUsername");
-                    strHide.Add("RDPAuthenticationLevel");
-                    strHide.Add("RDPMinutesToIdleTimeout");
-                    strHide.Add("RDPAlertIdleTimeout");
-                    strHide.Add("LoadBalanceInfo");
-                    strHide.Add("RedirectDiskDrives");
-                    strHide.Add("RedirectKeys");
-                    strHide.Add("RedirectPorts");
-                    strHide.Add("RedirectPrinters");
-                    strHide.Add("RedirectSmartCards");
-                    strHide.Add("RedirectClipboard");
-                    strHide.Add("RedirectSound");
-                    strHide.Add("Resolution");
-                    strHide.Add("AutomaticResize");
-                    strHide.Add("UseConsoleSession");
-                    strHide.Add("UseCredSsp");
-                    strHide.Add("SoundQuality");
-                    strHide.Add("Username");
-                    strHide.Add("Password");
-                    break;
-            }
+            return [];
+        }
 
-            if (!(conI is DefaultConnectionInfo))
-            {
-                if (conI.Inheritance.CacheBitmaps)
-                {
-                    strHide.Add("CacheBitmaps");
-                }
+        // Each protocol shows only the properties that apply to it.
+        // RDP keeps its conditional sub-property rules; the PuTTY-driven protocols
+        // hide the RDP-specific settings wholesale.
+        List<string> strHide = conI.Protocol switch
+        {
+            ProtocolType.RDP => RdpHiddenProperties(conI),
+            ProtocolType.SSH1 or ProtocolType.SSH2 => [.. s_rdpOnlyProperties],
+            ProtocolType.Telnet or ProtocolType.Rlogin or ProtocolType.RAW =>
+            [
+                .. s_rdpOnlyProperties,
+                nameof(ConnectionInfo.Username),
+                nameof(ConnectionInfo.Password),
+            ],
+            _ => [],
+        };
 
-                if (conI.Inheritance.Colors)
-                {
-                    strHide.Add("Colors");
-                }
-
-                if (conI.Inheritance.Description)
-                {
-                    strHide.Add("Description");
-                }
-
-                if (conI.Inheritance.DisplayThemes)
-                {
-                    strHide.Add("DisplayThemes");
-                }
-
-                if (conI.Inheritance.DisplayWallpaper)
-                {
-                    strHide.Add("DisplayWallpaper");
-                }
-
-                if (conI.Inheritance.EnableFontSmoothing)
-                {
-                    strHide.Add("EnableFontSmoothing");
-                }
-
-                if (conI.Inheritance.EnableDesktopComposition)
-                {
-                    strHide.Add("EnableDesktopComposition");
-                }
-
-                if (conI.Inheritance.Domain)
-                {
-                    strHide.Add("Domain");
-                }
-
-                if (conI.Inheritance.Icon)
-                {
-                    strHide.Add("Icon");
-                }
-
-                if (conI.Inheritance.Password)
-                {
-                    strHide.Add("Password");
-                }
-
-                if (conI.Inheritance.Port)
-                {
-                    strHide.Add("Port");
-                }
-
-                if (conI.Inheritance.PuttySession)
-                {
-                    strHide.Add("PuttySession");
-                }
-
-                if (conI.Inheritance.Protocol)
-                {
-                    strHide.Add("Protocol");
-                }
-
-                if (conI.Inheritance.RedirectDiskDrives)
-                {
-                    strHide.Add("RedirectDiskDrives");
-                }
-
-                if (conI.Inheritance.RedirectKeys)
-                {
-                    strHide.Add("RedirectKeys");
-                }
-
-                if (conI.Inheritance.RedirectPorts)
-                {
-                    strHide.Add("RedirectPorts");
-                }
-
-                if (conI.Inheritance.RedirectPrinters)
-                {
-                    strHide.Add("RedirectPrinters");
-                }
-
-                if (conI.Inheritance.RedirectSmartCards)
-                {
-                    strHide.Add("RedirectSmartCards");
-                }
-
-                if (conI.Inheritance.RedirectClipboard)
-                {
-                    strHide.Add("RedirectClipboard");
-                }
-
-                if (conI.Inheritance.RedirectSound)
-                {
-                    strHide.Add("RedirectSound");
-                }
-
-                if (conI.Inheritance.Resolution)
-                {
-                    strHide.Add("Resolution");
-                }
-
-                if (conI.Inheritance.AutomaticResize)
-                {
-                    strHide.Add("AutomaticResize");
-                }
-
-                if (conI.Inheritance.UseConsoleSession)
-                {
-                    strHide.Add("UseConsoleSession");
-                }
-
-                if (conI.Inheritance.UseCredSsp)
-                {
-                    strHide.Add("UseCredSsp");
-                }
-
-                if (conI.Inheritance.RDPAuthenticationLevel)
-                {
-                    strHide.Add("RDPAuthenticationLevel");
-                }
-
-                if (conI.Inheritance.RDPMinutesToIdleTimeout)
-                {
-                    strHide.Add("RDPMinutesToIdleTimeout");
-                }
-
-                if (conI.Inheritance.RDPAlertIdleTimeout)
-                {
-                    strHide.Add("RDPAlertIdleTimeout");
-                }
-
-                if (conI.Inheritance.LoadBalanceInfo)
-                {
-                    strHide.Add("LoadBalanceInfo");
-                }
-
-                if (conI.Inheritance.Username)
-                {
-                    strHide.Add("Username");
-                }
-
-                if (conI.Inheritance.Panel)
-                {
-                    strHide.Add("Panel");
-                }
-
-                if (conI.IsContainer)
-                {
-                    strHide.Add("Hostname");
-                }
-
-                if (conI.Inheritance.MacAddress)
-                {
-                    strHide.Add("MacAddress");
-                }
-
-                if (conI.Inheritance.UserField)
-                {
-                    strHide.Add("UserField");
-                }
-
-                if (conI.Inheritance.RDGatewayUsageMethod)
-                {
-                    strHide.Add("RDGatewayUsageMethod");
-                }
-
-                if (conI.Inheritance.RDGatewayHostname)
-                {
-                    strHide.Add("RDGatewayHostname");
-                }
-
-                if (conI.Inheritance.RDGatewayUsername)
-                {
-                    strHide.Add("RDGatewayUsername");
-                }
-
-                if (conI.Inheritance.RDGatewayPassword)
-                {
-                    strHide.Add("RDGatewayPassword");
-                }
-
-                if (conI.Inheritance.RDGatewayDomain)
-                {
-                    strHide.Add("RDGatewayDomain");
-                }
-
-                if (conI.Inheritance.RDGatewayUseConnectionCredentials)
-                {
-                    strHide.Add("RDGatewayUseConnectionCredentials");
-                }
-
-                if (conI.Inheritance.RDGatewayHostname)
-                {
-                    strHide.Add("RDGatewayHostname");
-                }
-
-                if (conI.Inheritance.SoundQuality)
-                {
-                    strHide.Add("SoundQuality");
-                }
-            }
-            else
-            {
-                strHide.Add("Hostname");
-                strHide.Add("Name");
-            }
+        if (conI is DefaultConnectionInfo)
+        {
+            strHide.Add(nameof(ConnectionInfo.Hostname));
+            strHide.Add(nameof(ConnectionInfo.Name));
+            // Not a default any more (#316): the defaults are stored unencrypted.
+            strHide.Add(nameof(ConnectionInfo.Password));
+            strHide.Add(nameof(ConnectionInfo.RDGatewayPassword));
+        }
+        else
+        {
+            AddInheritedProperties(conI, strHide);
         }
 
         return strHide.ToArray();
+    }
+
+    private static string[] RootHiddenProperties(RootNodeInfo rootInfo)
+    {
+        // The root's own Password is a bool (whether the file is password protected), not the
+        // connection's password, so it is named on RootNodeInfo.
+        string[] puttySessionsOnly = rootInfo.Type == RootNodeType.PuttySessions
+            ? [nameof(RootNodeInfo.Password)]
+            : [];
+
+        return
+        [
+            .. puttySessionsOnly,
+            .. s_rdpOnlyProperties[..^1],
+            nameof(ConnectionInfo.Icon),
+            nameof(ConnectionInfo.Hostname),
+            nameof(ConnectionInfo.Username),
+            nameof(ConnectionInfo.Protocol),
+            nameof(ConnectionInfo.Port),
+            nameof(ConnectionInfo.PuttySession),
+            nameof(ConnectionInfo.UserField),
+            nameof(ConnectionInfo.Description),
+            nameof(ConnectionInfo.SoundQuality),
+        ];
+    }
+
+    private static List<string> RdpHiddenProperties(ConnectionInfo conI)
+    {
+        List<string> strHide = [nameof(ConnectionInfo.PuttySession)];
+        if (conI.RDPMinutesToIdleTimeout <= 0)
+        {
+            strHide.Add(nameof(ConnectionInfo.RDPAlertIdleTimeout));
+        }
+
+        if (conI.RDGatewayUsageMethod == RdpProtocol.RDGatewayUsageMethod.Never)
+        {
+            strHide.Add(nameof(ConnectionInfo.RDGatewayDomain));
+            strHide.Add(nameof(ConnectionInfo.RDGatewayHostname));
+            strHide.Add(nameof(ConnectionInfo.RDGatewayPassword));
+            strHide.Add(nameof(ConnectionInfo.RDGatewayUseConnectionCredentials));
+            strHide.Add(nameof(ConnectionInfo.RDGatewayUsername));
+        }
+        else if (conI.RDGatewayUseConnectionCredentials == RdpProtocol.RDGatewayUseConnectionCredentials.Yes)
+        {
+            strHide.Add(nameof(ConnectionInfo.RDGatewayDomain));
+            strHide.Add(nameof(ConnectionInfo.RDGatewayPassword));
+            strHide.Add(nameof(ConnectionInfo.RDGatewayUsername));
+        }
+
+        if (!(conI.Resolution == RdpProtocol.RDPResolutions.FitToWindow
+              || conI.Resolution == RdpProtocol.RDPResolutions.Fullscreen))
+        {
+            strHide.Add(nameof(ConnectionInfo.AutomaticResize));
+        }
+
+        if (conI.RedirectSound != RdpProtocol.RDPSounds.BringToThisComputer)
+        {
+            strHide.Add(nameof(ConnectionInfo.SoundQuality));
+        }
+
+        return strHide;
+    }
+
+    /// <summary>
+    /// Hides each property <paramref name="conI"/> inherits from its folder.
+    /// </summary>
+    /// <remarks>
+    /// The flag is read from <see cref="ConnectionInfoInheritance"/>, but the name hidden is the
+    /// property of the <see cref="ConnectionInfo"/> the grid shows, so a rename on either side
+    /// breaks the build rather than the grid.
+    /// </remarks>
+    private static void AddInheritedProperties(ConnectionInfo conI, List<string> strHide)
+    {
+        ConnectionInfoInheritance inheritance = conI.Inheritance;
+        AddIf(inheritance.CacheBitmaps, nameof(ConnectionInfo.CacheBitmaps));
+        AddIf(inheritance.Colors, nameof(ConnectionInfo.Colors));
+        AddIf(inheritance.Description, nameof(ConnectionInfo.Description));
+        AddIf(inheritance.DisplayThemes, nameof(ConnectionInfo.DisplayThemes));
+        AddIf(inheritance.DisplayWallpaper, nameof(ConnectionInfo.DisplayWallpaper));
+        AddIf(inheritance.EnableFontSmoothing, nameof(ConnectionInfo.EnableFontSmoothing));
+        AddIf(inheritance.EnableDesktopComposition, nameof(ConnectionInfo.EnableDesktopComposition));
+        AddIf(inheritance.Domain, nameof(ConnectionInfo.Domain));
+        AddIf(inheritance.Icon, nameof(ConnectionInfo.Icon));
+        AddIf(inheritance.Password, nameof(ConnectionInfo.Password));
+        AddIf(inheritance.Port, nameof(ConnectionInfo.Port));
+        AddIf(inheritance.PuttySession, nameof(ConnectionInfo.PuttySession));
+        AddIf(inheritance.Protocol, nameof(ConnectionInfo.Protocol));
+        AddIf(inheritance.RedirectDiskDrives, nameof(ConnectionInfo.RedirectDiskDrives));
+        AddIf(inheritance.RedirectKeys, nameof(ConnectionInfo.RedirectKeys));
+        AddIf(inheritance.RedirectPorts, nameof(ConnectionInfo.RedirectPorts));
+        AddIf(inheritance.RedirectPrinters, nameof(ConnectionInfo.RedirectPrinters));
+        AddIf(inheritance.RedirectSmartCards, nameof(ConnectionInfo.RedirectSmartCards));
+        AddIf(inheritance.RedirectClipboard, nameof(ConnectionInfo.RedirectClipboard));
+        AddIf(inheritance.RedirectSound, nameof(ConnectionInfo.RedirectSound));
+        AddIf(inheritance.Resolution, nameof(ConnectionInfo.Resolution));
+        AddIf(inheritance.AutomaticResize, nameof(ConnectionInfo.AutomaticResize));
+        AddIf(inheritance.UseConsoleSession, nameof(ConnectionInfo.UseConsoleSession));
+        AddIf(inheritance.UseCredSsp, nameof(ConnectionInfo.UseCredSsp));
+        AddIf(inheritance.RDPAuthenticationLevel, nameof(ConnectionInfo.RDPAuthenticationLevel));
+        AddIf(inheritance.RDPMinutesToIdleTimeout, nameof(ConnectionInfo.RDPMinutesToIdleTimeout));
+        AddIf(inheritance.RDPAlertIdleTimeout, nameof(ConnectionInfo.RDPAlertIdleTimeout));
+        AddIf(inheritance.LoadBalanceInfo, nameof(ConnectionInfo.LoadBalanceInfo));
+        AddIf(inheritance.Username, nameof(ConnectionInfo.Username));
+        AddIf(conI.IsContainer, nameof(ConnectionInfo.Hostname));
+        AddIf(inheritance.UserField, nameof(ConnectionInfo.UserField));
+        AddIf(inheritance.RDGatewayUsageMethod, nameof(ConnectionInfo.RDGatewayUsageMethod));
+        AddIf(inheritance.RDGatewayHostname, nameof(ConnectionInfo.RDGatewayHostname));
+        AddIf(inheritance.RDGatewayUsername, nameof(ConnectionInfo.RDGatewayUsername));
+        AddIf(inheritance.RDGatewayPassword, nameof(ConnectionInfo.RDGatewayPassword));
+        AddIf(inheritance.RDGatewayDomain, nameof(ConnectionInfo.RDGatewayDomain));
+        AddIf(inheritance.RDGatewayUseConnectionCredentials, nameof(ConnectionInfo.RDGatewayUseConnectionCredentials));
+        // Named a second time, as it always was; the grid hides it either way.
+        AddIf(inheritance.RDGatewayHostname, nameof(ConnectionInfo.RDGatewayHostname));
+        AddIf(inheritance.SoundQuality, nameof(ConnectionInfo.SoundQuality));
+
+        void AddIf(bool inherited, string propertyName)
+        {
+            if (inherited)
+            {
+                strHide.Add(propertyName);
+            }
+        }
     }
 }

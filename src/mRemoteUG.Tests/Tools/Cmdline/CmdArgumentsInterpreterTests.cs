@@ -23,6 +23,7 @@ public class CmdArgumentsInterpreterTests
     private static readonly string[] s_keyFirstKeyOtherXArguments = { "/key=first", "/key", "/other=x" };
     private static readonly string[] s_resetposArguments = { "/ResetPos" };
     private static readonly string[] s_keyArguments = { "/key" };
+    private static readonly string[] s_emptyNameArguments = { "/=x", "value" };
     private static readonly string[] s_keyValueStrayArguments = { "/key", "value", "stray", "/flag=x" };
 
     [TestCase("/key", "value", "value")]
@@ -51,6 +52,22 @@ public class CmdArgumentsInterpreterTests
         var args = new CmdArgumentsInterpreter(new[] { argument });
 
         Assert.That(args["key"], Is.EqualTo(expected));
+    }
+
+    /// <summary>
+    /// A switch is split at its first separator even when that is its first character: "/=x" is
+    /// an empty name with the value x, not a switch named "=x" waiting for the next argument.
+    /// </summary>
+    [Test]
+    public void ASeparatorRightAfterTheSwitchCharacterLeavesAnEmptyName()
+    {
+        var args = new CmdArgumentsInterpreter(s_emptyNameArguments);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(args[""], Is.EqualTo("x"));
+            Assert.That(args["=x"], Is.Null);
+        });
     }
 
     [Test]

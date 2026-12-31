@@ -8,37 +8,40 @@ using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol;
 using mRemoteUG.Container;
 using mRemoteUG.Security;
-using mRemoteUG.Security.Factories;
 using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.Tree;
 using mRemoteUG.Tree.Root;
 
 using NUnit.Framework;
-
+// Aliased: inside mRemoteUG.Tests the bare name Resources binds to the product assembly's class.
+using Fixtures = mRemoteUG.Tests.Properties.Resources;
 
 namespace mRemoteUG.Tests.IntegrationTests;
 
-public class XmlSerializationLifeCycleTests
+public partial class XmlSerializationLifeCycleTests
 {
     // Rebuilt for every test in Setup: tests change the model, and the deserializer keeps the
     // root it last read.
     private XmlConnectionsSerializer _serializer = null!;
     private XmlConnectionsDeserializer _deserializer = null!;
     private ConnectionTreeModel _originalModel = null!;
-    private readonly CryptoProviderFactory _cryptoFactory =
-        new CryptoProviderFactory(BlockCipherEngines.AES, BlockCipherModes.GCM);
 
     [SetUp]
     public void Setup()
     {
         _originalModel = SetupConnectionTreeModel();
-        ICryptographyProvider cryptoProvider = _cryptoFactory.Build();
-        var nodeSerializer = new XmlConnectionNodeSerializer(
-            cryptoProvider,
-            _originalModel.RootNodes.OfType<RootNodeInfo>().First().PasswordString.ConvertToSecureString(),
-            new SaveFilter());
-        _serializer = new XmlConnectionsSerializer(cryptoProvider, nodeSerializer);
+        _serializer = Serializer(1000, EncryptionScope.PerValue);
         _deserializer = new XmlConnectionsDeserializer();
+    }
+
+    private XmlConnectionsSerializer Serializer(int iterations, EncryptionScope scope)
+    {
+        IConnectionsFileCryptography fileCryptography = TestFileCryptography.ConfVersion29(
+            _originalModel.RootNodes.OfType<RootNodeInfo>().First().PasswordString,
+            iterations,
+            scope);
+        var nodeSerializer = new XmlConnectionNodeSerializer(fileCryptography, new SaveFilter());
+        return new XmlConnectionsSerializer(fileCryptography, nodeSerializer);
     }
 
     [Test]
@@ -58,7 +61,7 @@ public class XmlSerializationLifeCycleTests
     [Test]
     public void SerializeThenDeserializeWithFullEncryption()
     {
-        _serializer.UseFullEncryption = true;
+        _serializer = Serializer(1000, EncryptionScope.FullFile);
         string serializedContent = _serializer.Serialize(_originalModel);
         ConnectionTreeModel deserializedModel = _deserializer.DeserializeLoaded(serializedContent);
         IEnumerable<string> nodeNamesFromDeserializedModel = deserializedModel
@@ -86,13 +89,7 @@ public class XmlSerializationLifeCycleTests
     [Test]
     public void SerializeAndDeserializeWithCustomKdfIterationsValue()
     {
-        ICryptographyProvider cryptoProvider = _cryptoFactory.Build();
-        cryptoProvider.KeyDerivationIterations = 5000;
-        var nodeSerializer = new XmlConnectionNodeSerializer(
-            cryptoProvider,
-            _originalModel.RootNodes.OfType<RootNodeInfo>().First().PasswordString.ConvertToSecureString(),
-            new SaveFilter());
-        _serializer = new XmlConnectionsSerializer(cryptoProvider, nodeSerializer);
+        _serializer = Serializer(5000, EncryptionScope.PerValue);
         string serializedContent = _serializer.Serialize(_originalModel);
         ConnectionTreeModel deserializedModel = _deserializer.DeserializeLoaded(serializedContent);
         IEnumerable<string> nodeNamesFromDeserializedModel = deserializedModel
@@ -334,6 +331,110 @@ public class XmlSerializationLifeCycleTests
                                        .First(node => node.Name == folder.Name);
 
         Assert.That(roundTripped.IsExpanded, Is.False);
+    }
+
+    /// <summary>
+    /// Loading a file and saving it again writes every folder and connection with the Id it
+    /// was read with.
+    /// </summary>
+    /// <remarks>
+    /// A folder used to be built as <c>new ContainerInfo()</c> and filled with CopyFrom, which
+    /// copies only settable properties; ConstantID has no setter, so every folder took the
+    /// fresh Id the constructor drew, and every save of an unchanged file rewrote them all.
+    /// </remarks>
+    [Test]
+    public void LoadingAndSavingKeepsEveryFolderAndConnectionId()
+    {
+        const string password = "mR3m";
+        List<(string Type, string Id)> inFile = NodeIds(Fixtures.confCons_v2_9);
+        ConnectionTreeModel loaded = new XmlConnectionsDeserializer(() => password)
+            .DeserializeLoaded(Fixtures.confCons_v2_9);
+        IConnectionsFileCryptography fileCryptography = TestFileCryptography.ConfVersion29(password);
+        var serializer = new XmlConnectionsSerializer(
+            fileCryptography, new XmlConnectionNodeSerializer(fileCryptography, new SaveFilter()));
+
+        List<(string Type, string Id)> saved = NodeIds(serializer.Serialize(loaded));
+
+        // A connection with a protocol this build does not support is dropped on load, so the
+        // saved file may hold fewer connections than the fixture; every folder is kept.
+        Assert.Multiple(() =>
+        {
+            Assert.That(inFile.Count(node => node.Type == "Container"), Is.GreaterThan(1));
+            Assert.That(saved.Where(node => node.Type == "Container"),
+                        Is.EqualTo(inFile.Where(node => node.Type == "Container")),
+                        "a folder's Id changed between load and save");
+            Assert.That(saved.Where(node => node.Type == "Connection"),
+                        Is.SubsetOf(inFile.Where(node => node.Type == "Connection")),
+                        "a connection's Id changed between load and save");
+            Assert.That(saved.Count(node => node.Type == "Connection"), Is.GreaterThan(0));
+        });
+    }
+
+    /// <summary>
+    /// A 2.9 file saved as format 3.0 and opened again keeps every folder and connection Id.
+    /// </summary>
+    /// <remarks>
+    /// Compared on the loaded tree rather than the saved text, because a full-file encrypted
+    /// 3.0 file shows no Id attributes.
+    /// </remarks>
+    [TestCase(EncryptionScope.PerValue)]
+    [TestCase(EncryptionScope.FullFile)]
+    public void ARoundTripThroughFormat30KeepsEveryId(EncryptionScope scope)
+    {
+        const string password = "mR3m";
+        const string format30Password = "format 3.0 pw";
+        List<(string Type, string Id)> inFile = NodeIds(Fixtures.confCons_v2_9);
+        ConnectionTreeModel loaded = new XmlConnectionsDeserializer(() => password)
+            .DeserializeLoaded(Fixtures.confCons_v2_9);
+        IConnectionsFileCryptography fileCryptography = ConfVersion30FileCryptography.Create(
+            format30Password, ConfVersion30Iterations.Minimum, scope);
+        string saved = new XmlConnectionsSerializer(
+                fileCryptography, new XmlConnectionNodeSerializer(fileCryptography, new SaveFilter()))
+            .Serialize(loaded);
+
+        List<(string Type, string Id)> reloaded = new XmlConnectionsDeserializer(() => format30Password)
+            .DeserializeLoaded(saved)
+            .GetRecursiveChildList()
+            .Select(node => (node is ContainerInfo ? "Container" : "Connection", node.ConstantID))
+            .ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(saved, Does.Contain("ConfVersion=\"3.0\""));
+            Assert.That(reloaded.Where(node => node.Type == "Container"),
+                        Is.EqualTo(inFile.Where(node => node.Type == "Container")),
+                        "a folder's Id changed through a 3.0 save and load");
+            Assert.That(reloaded.Where(node => node.Type == "Connection"),
+                        Is.SubsetOf(inFile.Where(node => node.Type == "Connection")),
+                        "a connection's Id changed through a 3.0 save and load");
+        });
+    }
+
+    /// <summary>Two loads of the same file give every node the same Id.</summary>
+    [Test]
+    public void LoadingTheSameFileTwiceGivesTheSameIds()
+    {
+        static List<(string Name, string Id)> Load() =>
+            new XmlConnectionsDeserializer(() => "mR3m")
+                .DeserializeLoaded(Fixtures.confCons_v2_9)
+                .GetRecursiveChildList()
+                .Select(node => (node.Name, node.ConstantID))
+                .ToList();
+
+        List<(string Name, string Id)> first = Load();
+
+        Assert.That(Load(), Is.EqualTo(first));
+    }
+
+    /// <summary>The Type and Id of every connection and folder element, in document order.</summary>
+    private static List<(string Type, string Id)> NodeIds(string xml)
+    {
+        var document = new XmlDocument();
+        document.LoadXml(xml);
+        return document.SelectNodes("//Node")!
+                       .Cast<XmlElement>()
+                       .Select(node => (node.GetAttribute("Type"), node.GetAttribute("Id")))
+                       .ToList();
     }
 
     /// <summary>

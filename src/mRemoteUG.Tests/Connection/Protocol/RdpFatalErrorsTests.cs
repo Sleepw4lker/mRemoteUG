@@ -10,7 +10,7 @@ namespace mRemoteUG.Tests.Connection.Protocol;
 /// <remarks>
 /// The table these read from used to hold the resource *names* as quoted literals, so
 /// GetError("1") answered the string "Language.strRdpErrorCode1" and that is what reached
-/// the notification panel. Asserting the text is not the name is the whole point: an
+/// the user. Asserting the text is not the name is the whole point: an
 /// assertion that the result is merely non-empty passed against the bug.
 /// </remarks>
 public class RdpFatalErrorsTests

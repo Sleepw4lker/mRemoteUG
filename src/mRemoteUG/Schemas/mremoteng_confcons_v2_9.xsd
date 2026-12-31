@@ -34,7 +34,7 @@
     <xs:attribute name="Expanded" type="xs:boolean" use="optional" />
     <xs:attribute name="Descr" type="xs:string" use="required" />
     <xs:attribute name="Icon" type="xs:string" use="required" />
-    <xs:attribute name="Panel" type="xs:string" use="required" />
+    <xs:attribute name="Panel" type="xs:string" use="optional" />
     <xs:attribute name="Id" type="xs:string" use="required" />
     <xs:attribute name="Username" type="xs:string" use="required" />
     <xs:attribute name="Domain" type="xs:string" use="required" />
@@ -70,7 +70,7 @@
     <xs:attribute name="Connected" type="xs:boolean" use="required" />
     <xs:attribute name="PreExtApp" type="xs:string" use="optional" />
     <xs:attribute name="PostExtApp" type="xs:string" use="optional" />
-    <xs:attribute name="MacAddress" type="xs:string" use="required" />
+    <xs:attribute name="MacAddress" type="xs:string" use="optional" />
     <xs:attribute name="UserField" type="xs:string" use="required" />
     <xs:attribute name="ExtApp" type="xs:string" use="optional" />
     <xs:attribute name="VNCCompression" type="xs:string" use="optional" />

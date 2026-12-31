@@ -25,6 +25,9 @@ public class PuttySessionsManager
     /// </summary>
     private CoalescingDispatcher? _watcherRefresh;
 
+    /// <summary>Whether a provider added or removed a session since <see cref="AddSessions"/> began.</summary>
+    private bool _sessionsChanged;
+
     /// <remarks>
     /// <c>internal</c> rather than private only so the tests can build a manager of their own
     /// and point its registry provider at a scratch key; the application uses
@@ -37,17 +40,28 @@ public class PuttySessionsManager
 
 
     #region Public Methods
+    /// <summary>
+    /// Re-reads every provider and raises <see cref="PuttySessionsRefreshed"/> once at the end,
+    /// when anything was added or removed.
+    /// </summary>
     public void AddSessions()
     {
+        _sessionsChanged = false;
         foreach (AbstractPuttySessionsProvider provider in Providers)
         {
             AddSessionsFromProvider(provider);
+        }
+
+        if (_sessionsChanged)
+        {
+            _sessionsChanged = false;
+            PuttySessionsRefreshed?.Invoke(this, EventArgs.Empty);
         }
     }
 
     private void AddSessionsFromProvider(AbstractPuttySessionsProvider puttySessionProvider)
     {
-        puttySessionProvider.ThrowIfNull(nameof(puttySessionProvider));
+        ArgumentNullException.ThrowIfNull(puttySessionProvider);
 
         RootPuttySessionsNodeInfo rootTreeNode = puttySessionProvider.RootInfo;
         puttySessionProvider.GetSessions();
@@ -156,9 +170,22 @@ public class PuttySessionsManager
     }
     #endregion
 
+    /// <summary>
+    /// Raised once per <see cref="AddSessions"/> that added or removed a session, after the
+    /// sessions are sorted and <see cref="RootPuttySessionsNodes"/> is up to date. This, not
+    /// <see cref="PuttySessionsCollectionChanged"/>, is what a view rebuilds on: that one is
+    /// raised per session, while the new session is still last and before the sort.
+    /// </summary>
+    public event EventHandler? PuttySessionsRefreshed;
+
+    /// <summary>How many handlers <see cref="PuttySessionsRefreshed"/> holds; for the tests.</summary>
+    internal int PuttySessionsRefreshedSubscriberCount =>
+        PuttySessionsRefreshed?.GetInvocationList().Length ?? 0;
+
     public event NotifyCollectionChangedEventHandler? PuttySessionsCollectionChanged;
     protected void RaisePuttySessionCollectionChangedEvent(object? sender, NotifyCollectionChangedEventArgs args)
     {
+        _sessionsChanged = true;
         PuttySessionsCollectionChanged?.Invoke(sender, args);
     }
 

@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 
 using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol.RDP;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.UI.Window;
 
 using NUnit.Framework;
@@ -39,6 +40,8 @@ public class RdpResizeAcrossLogonTests
     [TearDown]
     public void TearDown()
     {
+        // Closed first, as the window's FormClosing does in the application (#423).
+        ConnectionWindowSessions.CloseAll(_window);
         _window?.Dispose();
     }
 
@@ -138,8 +141,9 @@ public class RdpResizeAcrossLogonTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(refusedDuringTheReconnect, Is.EqualTo(4),
-                        "Three resizes and a DPI change should each have made one attempt.");
+            // The resizes wait for the logon: the reconnect forgot the completed one (#238).
+            Assert.That(refusedDuringTheReconnect, Is.EqualTo(1),
+                        "The DPI change should have made one attempt, and the three resizes none.");
             Assert.That(_session.Attempts, Has.Count.EqualTo(refusedDuringTheReconnect + 1),
                         "The logon should make one attempt, and nothing should retry it by itself.");
             Assert.That(_session.Taken, Is.Empty);
@@ -161,7 +165,7 @@ public class RdpResizeAcrossLogonTests
 
     private void OpenASession(RdpProtocol.RDPResolutions resolution = RdpProtocol.RDPResolutions.FitToWindow)
     {
-        _window = new ConnectionWindow("resize across logon panel");
+        _window = new ConnectionWindow();
         _window.Show();
         _window.ClientSize = new Size(900, 650);
         var info = new ConnectionInfo
@@ -171,7 +175,7 @@ public class RdpResizeAcrossLogonTests
             Resolution = resolution,
             AutomaticResize = true
         };
-        TabPage tabPage = _window.AddConnectionTab(info)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(info)
             ?? throw new AssertionException("AddConnectionTab returned no tab page.");
         _session = new RdpSessionStandIn { Dpi = DockedDpi };
         _session.InterfaceControl = new InterfaceControl(tabPage, _session, info);

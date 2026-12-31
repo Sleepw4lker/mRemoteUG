@@ -173,13 +173,13 @@ public class ConnectionTreeTests
         _connectionTree.ConnectionTreeModel = connectionTreeModel;
 
         Assert.That(connectionTreeModel.GetRecursiveChildList().OfType<ContainerInfo>(),
-                    Has.Some.Matches<ContainerInfo>(c => !c.IsExpanded),
+                    Has.Some.Matches<ContainerInfo>(c => !c!.IsExpanded),
                     "expected at least one collapsed folder before expanding");
 
         _connectionTree.ExpandAll();
 
         Assert.That(connectionTreeModel.GetRecursiveChildList().OfType<ContainerInfo>(),
-                    Is.All.Matches<ContainerInfo>(c => c.IsExpanded));
+                    Is.All.Matches<ContainerInfo>(c => c!.IsExpanded));
     }
 
     [Test]

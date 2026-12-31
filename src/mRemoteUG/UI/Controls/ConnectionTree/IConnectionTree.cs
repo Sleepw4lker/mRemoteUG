@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Diagnostics.CodeAnalysis;
 
 using mRemoteUG.Connection;
@@ -14,9 +13,6 @@ public interface IConnectionTree
     ConnectionTreeModel? ConnectionTreeModel { get; set; }
 
     ConnectionInfo? SelectedConnection { get; }
-
-    [AllowNull]
-    IEnumerable ExpandedObjects { get; set; }
 
     RootNodeInfo GetRootConnectionNode();
 

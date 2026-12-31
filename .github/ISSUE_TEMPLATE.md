@@ -1,4 +1,4 @@
-<!-- Version (Help > About) and Windows build: -->
+<!-- Version ("..." menu > About) and Windows build: -->
 
 <!-- What happened, and what you expected: -->
 

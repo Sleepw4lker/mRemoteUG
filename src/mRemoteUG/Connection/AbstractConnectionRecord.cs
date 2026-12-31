@@ -13,7 +13,6 @@ public abstract class AbstractConnectionRecord : INotifyPropertyChanged
     private string _name = string.Empty;
     private string _description = string.Empty;
     private string _icon = string.Empty;
-    private string _panel = string.Empty;
 
     private string _hostname = string.Empty;
     private string _username = "";
@@ -55,7 +54,6 @@ public abstract class AbstractConnectionRecord : INotifyPropertyChanged
     private RdpProtocol.RDPSounds _redirectSound;
     private RdpProtocol.RDPSoundQuality _soundQuality;
 
-    private string _macAddress = string.Empty;
     private string _userField = string.Empty;
     #endregion
 
@@ -87,15 +85,6 @@ public abstract class AbstractConnectionRecord : INotifyPropertyChanged
     {
         get => GetPropertyValue(nameof(Icon), _icon);
         set => SetField(ref _icon, value ?? string.Empty, nameof(Icon));
-    }
-
-    [LocalizedAttributes.LocalizedCategory("strCategoryDisplay"),
-        LocalizedAttributes.LocalizedDisplayName("strPropertyNamePanel"),
-        LocalizedAttributes.LocalizedDescription("strPropertyDescriptionPanel")]
-    public virtual string Panel
-    {
-        get => GetPropertyValue(nameof(Panel), _panel);
-        set => SetField(ref _panel, value ?? string.Empty, nameof(Panel));
     }
     #endregion
 
@@ -466,15 +455,6 @@ public abstract class AbstractConnectionRecord : INotifyPropertyChanged
     public string ConstantID { get; /*set;*/ }
 
     [LocalizedAttributes.LocalizedCategory("strCategoryMiscellaneous", 7),
-        LocalizedAttributes.LocalizedDisplayName("strPropertyNameMACAddress"),
-        LocalizedAttributes.LocalizedDescription("strPropertyDescriptionMACAddress")]
-    public virtual string MacAddress
-    {
-        get => GetPropertyValue(nameof(MacAddress), _macAddress);
-        set => SetField(ref _macAddress, value ?? string.Empty, nameof(MacAddress));
-    }
-
-    [LocalizedAttributes.LocalizedCategory("strCategoryMiscellaneous", 7),
         LocalizedAttributes.LocalizedDisplayName("strPropertyNameUser1"),
         LocalizedAttributes.LocalizedDescription("strPropertyDescriptionUser1")]
     public virtual string UserField
@@ -487,7 +467,8 @@ public abstract class AbstractConnectionRecord : INotifyPropertyChanged
 
     protected AbstractConnectionRecord(string uniqueId)
     {
-        ConstantID = uniqueId.ThrowIfNullOrEmpty(nameof(uniqueId));
+        ArgumentException.ThrowIfNullOrEmpty(uniqueId);
+        ConstantID = uniqueId;
     }
 
     /// <remarks>

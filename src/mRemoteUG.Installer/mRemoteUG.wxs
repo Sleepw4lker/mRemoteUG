@@ -1,4 +1,4 @@
-﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <?include $(sys.CURRENTDIR)Includes\Config.wxi?>
   <Package Name="$(var.ProductNameWithPlatform)" Manufacturer="$(var.Company)" Version="$(var.ProductVersion)" UpgradeCode="$(var.UpgradeCode)" Language="1033" InstallerVersion="500" ProductCode="$(var.ProductCode)">
     
@@ -112,13 +112,11 @@
     </Feature>
 
     <UI>
-      <ui:WixUI Id="WixUI_FeatureTree" />
+      <UIRef Id="FeatureTreeWithoutLicense" />
       <UIRef Id="WixUI_ErrorProgressText" />
       <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication" Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed" />
     </UI>
     
-    <WixVariable Id="WixUILicenseRtf" Value="Resources\License.rtf" />
-
     <!-- WixUIBannerBmp and WixUIDialogBmp are deliberately not set. They are overrides, and
          the artwork they used to point at was mRemoteNG's. Left unbound, WixToolset.UI.wixext
          supplies its own bannrbmp.bmp and dlgbmp.bmp, so the dialogs are the stock WiX ones

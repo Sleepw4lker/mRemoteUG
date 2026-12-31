@@ -67,17 +67,20 @@ off-screen form until it can be disposed.
 ### The window
 
 **Tab**:
-Where one Session is shown. Closing a Tab ends its Session.
+One entry in the row in the title bar, with the page it shows. Every Tab shows one Session,
+and closing it ends that Session, except the Connections Tab. Without further qualification,
+"Tab" means a Session's Tab. Type: `ConnectionTabPage`.
 _Avoid_: window, panel.
 
-**Panel**:
-A container of Tabs, of which there may be several side by side. A Panel is chosen when a
-Connection is opened; it is not itself a Session or a Tab.
-_Avoid_: dock, pane.
+**Connections Tab**:
+The permanent first Tab, which holds the two Tool Windows. It has no Session, and cannot be
+closed, moved or scrolled out of view.
+See [ADR-0067](docs/adr/0067-the-connections-in-a-permanent-first-tab.md). Type: `TreeTabPage`.
+_Avoid_: home tab, start page, left column.
 
 **Tool Window**:
-One of the fixed docked windows around the Panels — connection tree, config, notifications.
-Part of the main window's static layout, never a Tab.
+One of the two fixed windows on the Connections Tab: the Connection Tree on the left and the
+config grid on the right. Never a Tab of its own, and never beside a Session.
 _Avoid_: panel, dock window.
 
 **Connection Tree**:

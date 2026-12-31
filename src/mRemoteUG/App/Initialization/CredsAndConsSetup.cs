@@ -16,6 +16,6 @@ public class CredsAndConsSetup
             Runtime.ConnectionsService.NewConnectionsFile(ConnectionsService.GetStartupConnectionFileName());
         }
 
-        Runtime.LoadConnections();
+        Runtime.LoadConnections(ConnectionsLoadReason.Startup);
     }
 }

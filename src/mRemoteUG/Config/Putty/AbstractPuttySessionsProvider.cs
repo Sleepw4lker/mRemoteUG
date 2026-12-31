@@ -37,11 +37,20 @@ public abstract class AbstractPuttySessionsProvider
         return Sessions;
     }
 
-    private IEnumerable<string> GetSessionNamesToAdd(IEnumerable<string> sessionNamesFromProvider)
+    /// <returns>The stored names, as <see cref="GetSession"/> takes them, of sessions not in the tree yet.</returns>
+    /// <remarks>
+    /// The tree holds decoded names, so the stored ones are decoded to compare them. Comparing
+    /// the stored "a%20b" with the tree's "a b" read every %-encoded session, Default Settings
+    /// among them, again on every refresh (#386).
+    /// </remarks>
+    private List<string> GetSessionNamesToAdd(IEnumerable<string> sessionNamesFromProvider)
     {
-        IEnumerable<string> currentlyKnownSessionNames = Sessions.Select(session => session.Name);
-        IEnumerable<string> sessionNamesToAdd = sessionNamesFromProvider.Except(currentlyKnownSessionNames);
-        return sessionNamesToAdd;
+        var currentlyKnownSessionNames =
+            new HashSet<string>(Sessions.Select(session => session.Name), StringComparer.Ordinal);
+        return sessionNamesFromProvider
+            .Where(name => !currentlyKnownSessionNames.Contains(PuttySessionName.Decode(name)))
+            .Distinct()
+            .ToList();
     }
 
     private IEnumerable<PuttySessionInfo> GetSessionToRemove(IEnumerable<string> sessionNamesFromProvider)

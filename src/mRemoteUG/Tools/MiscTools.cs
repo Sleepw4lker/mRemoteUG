@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
-using System.Security;
 
 using mRemoteUG.UI.Forms;
 
@@ -12,21 +11,12 @@ namespace mRemoteUG.Tools;
 
 public static class MiscTools
 {
-    public static SecureString? PasswordDialog(string? passwordName = null, bool verify = true)
+    public static string? PasswordDialog(string? passwordName = null, bool verify = true)
     {
         var passwordForm = new PasswordForm(passwordName, verify);
         return passwordForm.GetKey();
     }
 
-
-    public static string LeadingZero(string number)
-    {
-        if (Convert.ToInt32(number, CultureInfo.InvariantCulture) < 10)
-        {
-            return "0" + number;
-        }
-        return number;
-    }
 
     public static string GetExceptionMessageRecursive(Exception ex)
     {

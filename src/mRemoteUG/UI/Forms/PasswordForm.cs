@@ -1,15 +1,23 @@
+using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Security;
-
-using mRemoteUG.Security;
+using System.Text;
 
 namespace mRemoteUG.UI.Forms;
 
 public partial class PasswordForm
 {
+    /// <summary>The fewest characters a new password may have (ADR-0051).</summary>
+    internal const int MinimumLength = 8;
+
+    /// <summary>Below this many characters a new password is accepted only after a warning (ADR-0051).</summary>
+    internal const int RecommendedLength = 15;
+
     private readonly string? _passwordName;
-    private SecureString _password = new SecureString();
+    private string _password = "";
+
+    /// <summary>The new password the short-password warning was last shown for; OK again with it accepts.</summary>
+    private string? _warnedFor;
 
     /// <summary>
     /// Puts the dialog into the New Password mode. An extra
@@ -39,7 +47,7 @@ public partial class PasswordForm
     /// enter their password.
     /// </summary>
     /// <returns>The password entered, or null if the dialog was cancelled.</returns>
-    public SecureString? GetKey()
+    public string? GetKey()
     {
         DialogResult dialog = ShowDialog();
         return dialog == DialogResult.OK
@@ -65,7 +73,7 @@ public partial class PasswordForm
 
     private void PasswordForm_FormClosed(object sender, FormClosedEventArgs e)
     {
-        _password = txtPassword.Text.ConvertToSecureString();
+        _password = txtPassword.Text;
         txtPassword.Text = "";
         txtVerify.Text = "";
         if (NewPasswordMode)
@@ -90,6 +98,18 @@ public partial class PasswordForm
         if (NewPasswordMode && !VerifyNewPassword())
         {
             return;
+        }
+
+        // A short one is warned about once; OK again with the same password accepts it.
+        if (NewPasswordMode)
+        {
+            string? warning = NewPasswordWarning(txtPassword.Text);
+            if (warning != null && !string.Equals(_warnedFor, txtPassword.Text, StringComparison.Ordinal))
+            {
+                _warnedFor = txtPassword.Text;
+                ShowStatus(warning);
+                return;
+            }
         }
 
         DialogResult = DialogResult.OK;
@@ -131,10 +151,24 @@ public partial class PasswordForm
     }
 
     /// <summary>The rule a new password has to meet.</summary>
+    /// <remarks>
+    /// At least <see cref="MinimumLength"/> characters (ADR-0051), counted as the user sees them:
+    /// a character outside the Basic Multilingual Plane is one, not the two UTF-16 code units .NET
+    /// counts. The rule applies only when a password is set or changed, so a file with a shorter
+    /// password still opens.
+    /// </remarks>
     /// <returns>The status message saying why it is refused, or null when it is accepted.</returns>
     internal static string? NewPasswordProblem(string password, string verification)
     {
-        if (password.Length < 3)
+        // Format 3.0 (#318) encodes the password with a strict UTF-8 encoder, which cannot encode
+        // half a surrogate pair. Refusing it when it is set keeps such a password out of any file.
+        // First, because a lone surrogate cannot be counted as a character.
+        if (HasLoneSurrogate(password))
+        {
+            return Language.strPasswordStatusBrokenUnicode;
+        }
+
+        if (CharacterCount(password) < MinimumLength)
         {
             return Language.strPasswordStatusTooShort;
         }
@@ -151,6 +185,36 @@ public partial class PasswordForm
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The warning for a new password that meets the rule but is shorter than
+    /// <see cref="RecommendedLength"/> characters, or null for none.
+    /// </summary>
+    internal static string? NewPasswordWarning(string password)
+    {
+        return CharacterCount(password) < RecommendedLength ? Language.strPasswordStatusShortWarning : null;
+    }
+
+    private static int CharacterCount(string text)
+    {
+        return text.EnumerateRunes().Count();
+    }
+
+    private static bool HasLoneSurrogate(string text)
+    {
+        ReadOnlySpan<char> rest = text;
+        while (!rest.IsEmpty)
+        {
+            if (Rune.DecodeFromUtf16(rest, out _, out int consumed) != OperationStatus.Done)
+            {
+                return true;
+            }
+
+            rest = rest[consumed..];
+        }
+
+        return false;
     }
 
     private void ShowStatus(string status)

@@ -1,5 +1,3 @@
-using System.Collections;
-using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 
@@ -16,7 +14,7 @@ namespace mRemoteUG.UI.Controls;
 public partial class ConnectionTree : TreeView, IConnectionTree
 {
     private readonly ConnectionTreeDragAndDropHandler _dragAndDropHandler = new ConnectionTreeDragAndDropHandler();
-    private readonly PuttySessionsManager _puttySessionsManager = PuttySessionsManager.Instance;
+    private readonly PuttySessionsManager _puttySessionsManager;
     private readonly StatusImageList _statusImageList = new StatusImageList();
     private readonly ConnectionTreeSearchTextFilter _connectionTreeSearchTextFilter =
         new ConnectionTreeSearchTextFilter();
@@ -41,6 +39,12 @@ public partial class ConnectionTree : TreeView, IConnectionTree
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public ITreeNodeClickHandler<ConnectionInfo> SingleClickHandler { get; set; } = new TreeNodeCompositeClickHandler();
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public ITreeNodeClickHandler<ConnectionInfo> MiddleClickHandler { get; set; } = new TreeNodeCompositeClickHandler();
+
+    /// <summary>The node the middle button went down on; the click has to end on it too.</summary>
+    private TreeNode? _middlePressed;
 
     /// <summary>
     /// The model object behind the selected node, if any.
@@ -71,8 +75,17 @@ public partial class ConnectionTree : TreeView, IConnectionTree
     }
 
     public ConnectionTree()
+        : this(PuttySessionsManager.Instance)
     {
-        InitializeComponent();
+    }
+
+    /// <remarks>
+    /// Takes the manager only so the tests can give the tree one of their own, reading a
+    /// scratch registry key; the application always uses <see cref="PuttySessionsManager.Instance"/>.
+    /// </remarks>
+    internal ConnectionTree(PuttySessionsManager puttySessionsManager)
+    {
+        _puttySessionsManager = puttySessionsManager;
         SetupConnectionTreeView();
     }
 
@@ -80,11 +93,19 @@ public partial class ConnectionTree : TreeView, IConnectionTree
     {
         if (disposing)
         {
-            components?.Dispose();
+            // The manager outlives the tree.
+            UnregisterModelUpdateHandlers(_connectionTreeModel);
             _statusImageList?.Dispose();
             DisposeDragDrop();
         }
         base.Dispose(disposing);
+
+        // Control.Dispose leaves ContextMenuStrip alone. Disposed after the tree, whose
+        // teardown can still change the selection and so the menu's items.
+        if (disposing)
+        {
+            _contextMenu.Dispose();
+        }
     }
 
 
@@ -174,14 +195,14 @@ public partial class ConnectionTree : TreeView, IConnectionTree
 
     private void RegisterModelUpdateHandlers(ConnectionTreeModel newModel)
     {
-        _puttySessionsManager.PuttySessionsCollectionChanged += OnPuttySessionsCollectionChanged;
+        _puttySessionsManager.PuttySessionsRefreshed += OnPuttySessionsRefreshed;
         newModel.CollectionChanged += HandleCollectionChanged;
         newModel.PropertyChanged += HandleCollectionPropertyChanged;
     }
 
     private void UnregisterModelUpdateHandlers(ConnectionTreeModel? oldConnectionTreeModel)
     {
-        _puttySessionsManager.PuttySessionsCollectionChanged -= OnPuttySessionsCollectionChanged;
+        _puttySessionsManager.PuttySessionsRefreshed -= OnPuttySessionsRefreshed;
 
         if (oldConnectionTreeModel == null)
         {
@@ -192,23 +213,46 @@ public partial class ConnectionTree : TreeView, IConnectionTree
         oldConnectionTreeModel.PropertyChanged -= HandleCollectionPropertyChanged;
     }
 
-    private void OnPuttySessionsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs args)
+    internal void OnPuttySessionsRefreshed(object? sender, EventArgs args)
     {
         // Raised on the UI thread since ADR-0033 marshalled the PuTTY Profile refresh there,
         // but still guarded: AddSessions is also called directly when connections load.
-        InvokeIfRequired(() =>
+        InvokeIfRequired(RefreshPuttyRoots);
+    }
+
+    private void RefreshPuttyRoots()
+    {
+        ConnectionTreeModel? model = ConnectionTreeModel;
+        if (model == null)
         {
-            foreach (RootPuttySessionsNodeInfo puttyRoot in GetRootPuttyNodes().ToList())
-            {
-                RebuildChildren(puttyRoot);
-            }
-        });
+            return;
+        }
+
+        // The manager keeps a PuTTY root only once it has a profile, and the model gets the
+        // roots only when connections load, so a first profile saved later brings a root the
+        // model has never seen. Added the way LoadConnections adds them.
+        var newRoots = _puttySessionsManager.RootPuttySessionsNodes
+            .Where(root => !model.RootNodes.Contains(root))
+            .ToList();
+        if (newRoots.Count > 0)
+        {
+            model.RootNodes.AddRange(newRoots);
+            RebuildAll(true);
+            return;
+        }
+
+        foreach (RootPuttySessionsNodeInfo puttyRoot in GetRootPuttyNodes().ToList())
+        {
+            RebuildChildren(puttyRoot);
+        }
     }
 
     private void HandleCollectionPropertyChanged(object? sender, PropertyChangedEventArgs propertyChangedEventArgs)
     {
         string? property = propertyChangedEventArgs.PropertyName;
         if (property != nameof(ConnectionInfo.Name)
+            && property != nameof(ConnectionInfo.Description)
+            && property != nameof(ConnectionInfo.Hostname)
             && property != nameof(ConnectionInfo.OpenConnections)
             && property != nameof(ConnectionInfo.Icon))
         {
@@ -222,17 +266,27 @@ public partial class ConnectionTree : TreeView, IConnectionTree
 
         InvokeIfRequired(() =>
         {
-            if (!_nodeMap.TryGetValue(senderAsConnectionInfo, out TreeNode? node))
+            if (_nodeMap.TryGetValue(senderAsConnectionInfo, out TreeNode? node))
             {
-                return;
+                ApplyNodeState(node, senderAsConnectionInfo);
             }
 
-            ApplyNodeState(node, senderAsConnectionInfo);
-
-            // a rename can change what the active filter matches
-            if (property == nameof(ConnectionInfo.Name) && IsFiltering)
+            // The search filter matches on these three, so an edit can change what it shows,
+            // also for a connection it has hidden and the tree has no node for.
+            if (IsFiltering
+                && (property == nameof(ConnectionInfo.Name)
+                    || property == nameof(ConnectionInfo.Description)
+                    || property == nameof(ConnectionInfo.Hostname)))
             {
-                UpdateFiltering();
+                if (_nodeInEditMode)
+                {
+                    // a rename from the tree: OnAfterLabelEdit refreshes once, afterwards
+                    PostFilterRefresh();
+                }
+                else
+                {
+                    UpdateFiltering();
+                }
             }
         });
     }
@@ -321,6 +375,29 @@ public partial class ConnectionTree : TreeView, IConnectionTree
         }
     }
 
+    /// <summary>
+    /// Selects a search match and opens the folders above it on screen, without saving that
+    /// they are open: a search must not change the connections file, as with
+    /// <see cref="SyncExpansionToModel"/> during a filter (#481).
+    /// </summary>
+    /// <remarks>
+    /// Not through <see cref="Expand"/>, which writes the model. Selecting a node in a closed
+    /// folder opens the folders above it natively, raising AfterExpand for each, and scrolling
+    /// to it does the same, so both run with the write-back suppressed.
+    /// </remarks>
+    public void RevealSearchMatch(ConnectionInfo match)
+    {
+        _suppressExpansionSync = true;
+        try
+        {
+            SelectObject(match, true);
+        }
+        finally
+        {
+            _suppressExpansionSync = false;
+        }
+    }
+
     public void Expand(object? model)
     {
         SetExpansion(model, true);
@@ -386,26 +463,6 @@ public partial class ConnectionTree : TreeView, IConnectionTree
         foreach (ContainerInfo container in _nodeMap.Keys.OfType<ContainerInfo>().ToList())
         {
             container.IsExpanded = expanded;
-        }
-    }
-
-    /// <summary>
-    /// Folders the caller wants expanded on the next rebuild; reading it reports what
-    /// is expanded now.
-    /// </summary>
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    [AllowNull]
-    public IEnumerable ExpandedObjects
-    {
-        get
-        {
-            return _nodeMap.Where(pair => pair.Value.IsExpanded)
-                           .Select(pair => pair.Key)
-                           .ToArray();
-        }
-        set
-        {
-            _explicitExpandedObjects = value?.Cast<ConnectionInfo>().ToArray();
         }
     }
 
@@ -525,7 +582,8 @@ public partial class ConnectionTree : TreeView, IConnectionTree
             sortTarget = GetRootConnectionNode();
         }
 
-        Runtime.ConnectionsService.BeginBatchingSaves();
+        // A using, so an exception while sorting cannot leave every later save deferred.
+        using IDisposable batchedSaves = Runtime.ConnectionsService.BatchedSavingContext();
 
         var sortTargetAsContainer = sortTarget as ContainerInfo;
         if (sortTargetAsContainer != null)
@@ -537,8 +595,6 @@ public partial class ConnectionTree : TreeView, IConnectionTree
             // sortTarget is not a folder, so it came from the selection, which has a parent.
             SelectedConnection?.Parent?.SortRecursive(sortDirection);
         }
-
-        Runtime.ConnectionsService.EndBatchingSaves();
     }
 
     /// <summary>
@@ -609,6 +665,27 @@ public partial class ConnectionTree : TreeView, IConnectionTree
         SingleClickHandler.Execute(clickedNode);
     }
 
+    /// <remarks>A TreeView raises its own click event for the left and the right button only.</remarks>
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        _middlePressed = e.Button == MouseButtons.Middle ? GetNodeAt(e.Location) : null;
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        TreeNode? pressed = _middlePressed;
+        _middlePressed = null;
+        if (e.Button == MouseButtons.Middle && pressed?.Tag is ConnectionInfo clickedNode
+            && pressed == GetNodeAt(e.Location))
+        {
+            // The click may have come from the config grid or the search box.
+            Focus();
+            MiddleClickHandler.Execute(clickedNode);
+        }
+    }
+
     private void OnBeforeLabelEdit(object? sender, NodeLabelEditEventArgs e)
     {
         if (_nodeInEditMode)
@@ -641,14 +718,22 @@ public partial class ConnectionTree : TreeView, IConnectionTree
             if (string.IsNullOrEmpty(e.Label) || selected == null)
             {
                 e.CancelEdit = true;
+
+                // Esc gives a null label. A new node kept visible for its rename (AddNode)
+                // must not keep passing the filter once the rename is over.
+                _connectionTreeSearchTextFilter.SpecialInclusionList.Clear();
+                PostFilterRefresh();
                 return;
             }
 
+            // The property change updates the node's text and icon in place. The tree's
+            // order is the model's, which a rename does not change, so nothing moves and
+            // nothing needs rebuilding unless a filter has to be re-applied (#385).
             ConnectionTreeModel.RenameNode(selected, e.Label);
             // ensures that if we are filtering and a new item is added that does not
             // match the filter, it will be filtered out
             _connectionTreeSearchTextFilter.SpecialInclusionList.Clear();
-            UpdateFiltering();
+            PostFilterRefresh();
             AppWindows.ConfigForm.SelectedTreeNode = SelectedConnection;
         }
         catch (Exception ex)

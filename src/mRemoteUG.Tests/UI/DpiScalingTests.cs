@@ -14,8 +14,8 @@ namespace mRemoteUG.Tests.UI;
 /// </summary>
 /// <remarks>
 /// The failure mode these cover is silence. A container that declares no auto-scale baseline
-/// does not throw, it just never scales; a fixed pixel cap on a toolbar does not throw, it just
-/// clips its own contents above 100%. Both shipped in this application for years, and neither
+/// does not throw, it just never scales; a text box pinned to a pixel height does not throw, it
+/// just clips its own text above 100%. Both shipped in this application for years, and neither
 /// is visible at 96 DPI, which is what a developer's machine most often is.
 /// </remarks>
 [TestFixture]
@@ -117,92 +117,6 @@ public class DpiScalingTests
     }
 
     /// <summary>
-    /// Every ToolStrip in the assembly, which is not reachable by walking the containers above:
-    /// a ToolStrip is not a ContainerControl, and the only thing that hosts one here is FrmMain.
-    /// </summary>
-    private static IEnumerable<Type> ToolStrips()
-    {
-        return typeof(FrmMain).Assembly
-                              .GetTypes()
-                              .Where(t => typeof(ToolStrip).IsAssignableFrom(t))
-                              .Where(t => !t.IsAbstract && !t.IsGenericTypeDefinition)
-                              .Where(t => t.GetConstructor(BindingFlags.Public | BindingFlags.Instance,
-                                                           null, Type.EmptyTypes, null) != null)
-                              .OrderBy(t => t.FullName);
-    }
-
-    /// <summary>
-    /// A fixed pixel height cap on a ToolStrip clips its own contents above 100%.
-    /// </summary>
-    /// <remarks>
-    /// This is the QuickConnect toolbar's old <c>MaximumSize = (0, 25)</c>. MaximumSize is not
-    /// touched by the auto-scale pass, so the bar stayed 25 pixels tall while the combo box and
-    /// buttons inside it grew. Verified to fail by putting the cap back.
-    /// </remarks>
-    [TestCaseSource(nameof(ToolStrips))]
-    public void NoToolStripKeepsAFixedHeightCap(Type toolStripType)
-    {
-        ToolStrip? toolStrip = null;
-        try
-        {
-            toolStrip = Construct.Instance<ToolStrip>(toolStripType);
-
-            Assert.That(toolStrip.MaximumSize.Height, Is.Zero,
-                        $"{toolStripType.FullName} caps its height at " +
-                        $"{toolStrip.MaximumSize.Height} pixels, which is a 96 DPI measurement " +
-                        "that nothing rescales.");
-        }
-        finally
-        {
-            toolStrip?.Dispose();
-        }
-    }
-
-    /// <summary>
-    /// A glyph opted out of the strip's image scaling stays 16 pixels at every DPI.
-    /// </summary>
-    /// <remarks>
-    /// <c>ToolStripItemImageScaling.None</c> takes one item's image out of
-    /// <see cref="ToolStrip.ImageScalingSize"/> altogether, which is the one thing
-    /// <see cref="mRemoteUG.UI.DpiScaling.ApplyImageScaling"/> cannot reach. The Quick Connect bar had it on
-    /// its connections button, so it drew a 16 pixel icon at 200% while the Connect button
-    /// beside it drew the same artwork at 32. There is still no reason to opt out: artwork is
-    /// picked at the exact size now, so <c>SizeToFit</c> into an equal rectangle is an identity
-    /// transform, and opting out only takes the item out of the re-pick as well.
-    /// <para>
-    /// Only the top-level items are walked. Whether a nested drop-down scales correctly is a
-    /// known open defect that ADR-0010 says explicitly not to go near, and asserting on it here
-    /// would invite exactly that.
-    /// </para>
-    /// </remarks>
-    [TestCaseSource(nameof(ToolStrips))]
-    public void NoToolStripItemOptsOutOfGlyphScaling(Type toolStripType)
-    {
-        ToolStrip? toolStrip = null;
-        try
-        {
-            toolStrip = Construct.Instance<ToolStrip>(toolStripType);
-
-            foreach (ToolStripItem item in toolStrip.Items)
-            {
-                if (item.Image == null)
-                {
-                    continue;
-                }
-
-                Assert.That(item.ImageScaling, Is.Not.EqualTo(ToolStripItemImageScaling.None),
-                            $"{toolStripType.FullName}.{item.Name} pins its glyph with " +
-                            "ImageScaling.None, so it stays 16 pixels while the rest of the " +
-                            "strip follows ImageScalingSize.");
-            }
-        }
-        finally
-        {
-            toolStrip?.Dispose();
-        }
-    }
-
-    /// <summary>
     /// A text box shorter than its own font cannot show its text.
     /// </summary>
     /// <remarks>
@@ -294,8 +208,8 @@ public class DpiScalingTests
     /// <remarks>
     /// The pages are absolutely positioned and were laid out against a 610x489 panel. A
     /// horizontal tab strip spends around 28 pixels of height that the vertical page list it
-    /// replaced did not, and the slack absorbs it - the deepest page, Notifications, ends at
-    /// 387 - but nothing enforces that. This is what catches a page that grows, a ClientSize
+    /// replaced did not, and the slack absorbs it - the deepest page, Security, ends at
+    /// 380 - but nothing enforces that. This is what catches a page that grows, a ClientSize
     /// that shrinks, or a tab strip that starts taking more room than it did.
     /// </remarks>
     [Test]
@@ -425,53 +339,6 @@ public class DpiScalingTests
             finally
             {
                 form.Close();
-            }
-        }
-    }
-
-    /// <summary>
-    /// The panel chooser's buttons fit the dialog and do not overlap.
-    /// </summary>
-    /// <remarks>
-    /// The dialog had an OK button and a New button but no Cancel, so Esc could not dismiss it
-    /// and the title bar was the only way out. Fitting a third button in meant moving New to
-    /// the bottom left and sliding OK across, all inside the existing 245x107 canvas.
-    /// <para>
-    /// Constructed but deliberately not shown. Load calls AddAvailablePanels, which walks
-    /// Runtime.WindowList - null outside a running application, so showing this form in a test
-    /// throws on the UI thread and WinForms answers with a modal error dialog. Nothing here
-    /// needs a layout pass anyway: no control on this form is AutoSize, so the auto-scale that
-    /// runs during construction is the whole story, and the bounds match a shown form exactly.
-    /// </para>
-    /// </remarks>
-    [Test]
-    public void ThePanelChooserButtonsFitWithoutOverlapping()
-    {
-        using (var form = new FrmChoosePanel())
-        {
-            Assert.That(form.CancelButton, Is.Not.Null,
-                        "the dialog has no CancelButton, so Esc cannot dismiss it.");
-
-            var buttons = form.Controls.OfType<Button>().OrderBy(b => b.Bounds.Left).ToList();
-            Assert.That(buttons, Has.Count.EqualTo(3), "expected New, OK and Cancel.");
-
-            foreach (Button button in buttons)
-            {
-                Assert.That(button.Bounds.Right, Is.LessThanOrEqualTo(form.ClientSize.Width),
-                            $"{button.Name} runs past the right edge of a {form.ClientSize.Width} " +
-                            "pixel dialog.");
-                Assert.That(button.Bounds.Bottom, Is.LessThanOrEqualTo(form.ClientSize.Height),
-                            $"{button.Name} runs past the bottom edge.");
-            }
-
-            for (int i = 0; i < buttons.Count; i++)
-            {
-                for (int j = i + 1; j < buttons.Count; j++)
-                {
-                    Assert.That(buttons[i].Bounds.IntersectsWith(buttons[j].Bounds), Is.False,
-                                $"{buttons[i].Name} at {buttons[i].Bounds} overlaps " +
-                                $"{buttons[j].Name} at {buttons[j].Bounds}.");
-                }
             }
         }
     }

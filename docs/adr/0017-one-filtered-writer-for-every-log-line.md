@@ -1,6 +1,6 @@
 ---
 date: 2026-09-23
-status: accepted
+status: accepted, amended by ADR-0066
 ---
 
 # Route every log line through one filtered writer

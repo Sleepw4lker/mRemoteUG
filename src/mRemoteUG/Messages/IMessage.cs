@@ -15,13 +15,29 @@ public interface IMessage
     /// </summary>
     /// <remarks>
     /// Carried as the object rather than flattened into <see cref="Text"/>, so that each
-    /// writer can decide how much of it to show. The log renders it in full; the pop-up and
-    /// the notification list keep the short sentence in <see cref="Text"/>.
+    /// writer can decide how much of it to show. The log renders it in full; a message
+    /// box keeps the short sentence in <see cref="Text"/>.
     /// </remarks>
     /// <summary>The exception this message reports, or null if it reports none.</summary>
     Exception? Exception { get; set; }
 
     DateTime Date { get; set; }
 
-    bool OnlyLog { get; set; }
+    /// <summary>
+    /// Whether the message is shown in a message box. Box or not, it goes to the log, whose filter
+    /// is the only one left.
+    /// </summary>
+    MessageBoxKind BoxKind { get; set; }
+
+    /// <summary>
+    /// A line the message box puts above <see cref="Text"/>, such as which Connection it is
+    /// about, or null. The log does not get it.
+    /// </summary>
+    string? BoxHeading { get; set; }
+
+    /// <summary>
+    /// Called on the UI thread when a message box with this message opens, or null. Not called
+    /// when no box is shown, or when the text did not fit in it.
+    /// </summary>
+    Action? BoxShown { get; set; }
 }

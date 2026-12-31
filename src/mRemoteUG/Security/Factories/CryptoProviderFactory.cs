@@ -2,7 +2,7 @@ using mRemoteUG.Security.SymmetricEncryption;
 
 namespace mRemoteUG.Security.Factories;
 
-public class CryptoProviderFactory : ICryptoProviderFactory
+public class CryptoProviderFactory
 {
     private readonly BlockCipherEngines _engine;
     private readonly BlockCipherModes _mode;

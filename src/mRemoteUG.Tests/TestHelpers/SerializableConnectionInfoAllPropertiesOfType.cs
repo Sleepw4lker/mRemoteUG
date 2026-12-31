@@ -8,7 +8,6 @@ internal sealed class SerializableConnectionInfoAllPropertiesOfType<TType>
 {
     public TType? Description { get; set; }
     public TType? Icon { get; set; }
-    public TType? Panel { get; set; }
     public TType? Username { get; set; }
     public TType? Password { get; set; }
     public TType? Domain { get; set; }
@@ -42,6 +41,5 @@ internal sealed class SerializableConnectionInfoAllPropertiesOfType<TType>
     public TType? RedirectClipboard { get; set; }
     public TType? RedirectSound { get; set; }
     public TType? SoundQuality { get; set; }
-    public TType? MacAddress { get; set; }
     public TType? UserField { get; set; }
 }

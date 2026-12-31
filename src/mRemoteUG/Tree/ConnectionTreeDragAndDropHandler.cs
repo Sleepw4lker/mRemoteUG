@@ -210,12 +210,26 @@ public class ConnectionTreeDragAndDropHandler
         return source.Equals(target);
     }
 
+    /// <remarks>
+    /// Walks up from the target, which costs its depth. Listing the source's descendants
+    /// instead cost the size of the dragged folder on every DragOver (#385).
+    /// </remarks>
     private static bool AncestorDraggingOntoChild(ConnectionInfo source, ConnectionInfo? target)
     {
-        var sourceAsContainer = source as ContainerInfo;
-        return target != null
-               && sourceAsContainer != null
-               && sourceAsContainer.GetRecursiveChildList().Contains(target);
+        if (!(source is ContainerInfo sourceAsContainer))
+        {
+            return false;
+        }
+
+        for (ContainerInfo? ancestor = target?.Parent; ancestor != null; ancestor = ancestor.Parent)
+        {
+            if (ReferenceEquals(ancestor, sourceAsContainer))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool DraggingOntoCurrentParent(ConnectionInfo source, ConnectionInfo target)

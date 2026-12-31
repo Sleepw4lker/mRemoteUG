@@ -1,4 +1,5 @@
 using mRemoteUG.App;
+using mRemoteUG.Tests.TestHelpers;
 
 using NUnit.Framework;
 
@@ -20,16 +21,15 @@ namespace mRemoteUG.Tests.App;
 [TestFixture]
 public class CrashLoggerTests
 {
-    // Rebuilt per test in Setup: a fresh directory each time, and the log path as it stood.
+    // Rebuilt per test in Setup: a fresh directory each time. TearDown puts the logger back on
+    // the run's log, not on whatever path it found.
     private string _tempDirectory = null!;
     private string _logFile = null!;
-    private string _originalLogPath = null!;
     private bool _error;
 
     [SetUp]
     public void Setup()
     {
-        _originalLogPath = Logger.Instance.LogPath;
         _error = Settings.Default.TextLogMessageWriterWriteErrorMsgs;
         Settings.Default.TextLogMessageWriterWriteErrorMsgs = true;
 
@@ -43,7 +43,7 @@ public class CrashLoggerTests
     public void TearDown()
     {
         Settings.Default.TextLogMessageWriterWriteErrorMsgs = _error;
-        Logger.Instance.SetLogPath(_originalLogPath);
+        TestLog.Restore();
         try { Directory.Delete(_tempDirectory, true); } catch (IOException) { }
     }
 

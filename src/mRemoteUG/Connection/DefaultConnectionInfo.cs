@@ -11,10 +11,26 @@ public class DefaultConnectionInfo : ConnectionInfo
 {
     public static DefaultConnectionInfo Instance { get; } = new DefaultConnectionInfo();
 
+    /// <summary>
+    /// Never defaults. The defaults are kept in user.config, which LocalFileSettingsProvider writes
+    /// as plain text, so a password saved here sat on disk unencrypted (#316). The same password
+    /// for every connection is what Options, Credentials is for.
+    /// </summary>
+    private static readonly string[] s_passwordProperties =
+    [
+        nameof(Password),
+        nameof(RDGatewayPassword),
+    ];
+
     private DefaultConnectionInfo()
     {
         IsDefault = true;
         Inheritance = DefaultConnectionInheritance.Instance;
+    }
+
+    public override IEnumerable<PropertyInfo> GetSerializableProperties()
+    {
+        return base.GetSerializableProperties().Where(property => !s_passwordProperties.Contains(property.Name));
     }
 
     public void LoadFrom<TSource>(TSource sourceInstance, Func<string, string>? propertyNameMutator = null)

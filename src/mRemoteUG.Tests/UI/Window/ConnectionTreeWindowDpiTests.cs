@@ -140,7 +140,7 @@ public class ConnectionTreeWindowDpiTests
     /// The tree reaches the edges of the tool window it is embedded in.
     /// </summary>
     /// <remarks>
-    /// Embedded the way MainLayout does it - TopLevel off, no border, docked to fill a host
+    /// Embedded the way BaseWindow.EmbedIn does it - TopLevel off, no border, docked to fill a host
     /// panel - because that sequence is where the reported blank band appears.
     /// <para>
     /// Honest about what this is: a guard, not a reproduction. It was written to fail against

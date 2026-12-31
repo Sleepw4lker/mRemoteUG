@@ -17,8 +17,7 @@ using mRemoteUG.Messages;
 using mRemoteUG.Messages.MessageWriters;
 using mRemoteUG.Messages.WriterDecorators;
 using mRemoteUG.Tools;
-using mRemoteUG.UI.Controls;
-using mRemoteUG.UI.Panels;
+using mRemoteUG.UI.TitleBar;
 using mRemoteUG.UI.Window;
 
 using MSTSCLib;
@@ -145,15 +144,15 @@ public static class SelfTest
         Check("Logging", CheckLogging);
         Check("Message routing", CheckMessageRouting);
         Check("Message replay", CheckMessageReplay);
+        Check("Hang dump", CheckHangDump);
         Check("Settings", CheckSettings);
-        Check("Panel layout", CheckPanelLayout);
+        Check("Connections Tab splitter", CheckConnectionsTabSplitter);
+        Check("Connections Tab and Session sizes", CheckConnectionsTabAndSessionSizes);
         Check("Embedded resources", CheckEmbeddedResources);
         Check("Connection icons", CheckConnectionIcons);
         Check("Icon artwork", CheckGlyphs);
         Check("Forms and controls", CheckFormsConstruct);
         Check("Auto-scale baselines", CheckAutoScaleBaselines);
-        Check("Toolbar metrics", CheckToolbarMetrics);
-        Check("DPI change on hosted combo boxes", CheckDpiChangeOnHostedComboBoxes);
         Check("Window DPI", CheckWindowDpi);
         Check("Colour theme", CheckColourTheme);
         Check("Task dialog", CheckTaskDialogAvailable);
@@ -383,7 +382,7 @@ public static class SelfTest
     /// </para>
     /// <para>
     /// Worth knowing when reading a report from such a session: every DPI number in it comes
-    /// from that placeholder display, so the toolbar metrics, the icon sizes and the auto-scale
+    /// from that placeholder display, so the icon sizes and the auto-scale
     /// baselines are all measured at 96 DPI and prove nothing about real hardware.
     /// </para>
     /// </remarks>
@@ -502,80 +501,6 @@ public static class SelfTest
         }
 
         return table;
-    }
-
-    /// <summary>
-    /// Reports what every toolbar measures on this machine, and what it would measure elsewhere.
-    /// </summary>
-    /// <remarks>
-    /// This reports rather than fails, on the same grounds as the colour theme check: the unit
-    /// tests already fail on the computation, and what cannot be had here is the observation.
-    /// The machine this is developed on has one monitor, so a DPI change never happens and the
-    /// numbers below are the only evidence of what the bar would do on hardware that has two.
-    /// <para>
-    /// The quick connect field's width is printed at five DPIs because it can be: the recompute
-    /// takes its DPI as an argument rather than reading the monitor, so a single-monitor machine
-    /// can still answer what it would choose at 192. A tester on real hardware can compare that
-    /// column against what they see.
-    /// </para>
-    /// </remarks>
-    private static string CheckToolbarMetrics()
-    {
-        var lines = new List<string>();
-
-        foreach (Type type in ConstructibleControls()
-                             .Where(t => typeof(ToolStrip).IsAssignableFrom(t)))
-        {
-            ToolStrip? strip = null;
-            try
-            {
-                strip = Construct<ToolStrip>(type);
-
-                // What DpiScaling.FollowDpiChange does in the running application, and the
-                // only way this check can see a larger system font at all: a ToolStrip reads
-                // ToolStripManager's process-wide default rather than Control.DefaultFont, so
-                // Application.SetDefaultFont under --largefont never reaches a bare strip.
-                // In the window it is the form's font that is handed over, which is this.
-                strip.Font = Control.DefaultFont;
-
-                lines.Add($"  {type.Name,-26} dpi {strip.DeviceDpi,-4} " +
-                          $"font {strip.Font.Name} {strip.Font.SizeInPoints}pt  " +
-                          $"glyphs {strip.ImageScalingSize.Width}x{strip.ImageScalingSize.Height}  " +
-                          $"items {strip.Items.Count}");
-
-                foreach (ToolStripItem item in strip.Items)
-                {
-                    lines.Add($"      {item.GetType().Name,-24} {item.Name,-22} " +
-                              $"autosize {item.AutoSize,-5} " +
-                              $"size {item.Size.Width}x{item.Size.Height,-6} " +
-                              $"margin {item.Margin.Left},{item.Margin.Top}," +
-                              $"{item.Margin.Right},{item.Margin.Bottom,-4} " +
-                              $"imagescaling {item.ImageScaling}");
-                }
-
-                if (strip is UI.Controls.QuickConnectToolStrip bar)
-                {
-                    var widths = new List<string>();
-                    foreach (int dpi in new[] { 96, 120, 144, 168, 192 })
-                    {
-                        bar.RefreshEntryFieldMetrics(dpi);
-                        QuickConnectComboBox field = bar.Items.OfType<UI.Controls.QuickConnectComboBox>().First();
-                        widths.Add($"{dpi}:{field.Width}");
-                    }
-
-                    lines.Add($"      entry field width by dpi   {string.Join("  ", widths)}");
-
-                    // Leave it measuring for the DPI it is actually on, not the last of the five.
-                    bar.RefreshEntryFieldMetrics(bar.DeviceDpi);
-                }
-            }
-            finally
-            {
-                strip?.Dispose();
-            }
-        }
-
-        return string.Join("\n", lines);
     }
 
     /// <summary>
@@ -723,11 +648,8 @@ public static class SelfTest
                                       $"{strip.Renderer.GetType().Name}{OverrideOf(strip.Renderer)}");
                             break;
                         case TabControl tabs:
-                            // The runtime type, because that is the whole fix: a stock
-                            // TabControl leaves the strip around its tabs to the theme, which
-                            // has no dark variant. A designer promotion is one line and is
-                            // exactly the kind of thing a later designer round trip undoes, so
-                            // it is reported rather than assumed.
+                            // A TabControl leaves the strip around its tabs to the theme, which
+                            // has no dark variant.
                             lines.Add($"  {name,-46} {tabs.GetType().Name}, background " +
                                       $"{Hex(tabs.BackColor)}");
                             break;
@@ -965,7 +887,7 @@ public static class SelfTest
     /// <remarks>
     /// The appender used to be built in the Logger constructor, which opened its file before
     /// anything had been logged. A user who had switched every message type off under
-    /// Options -> Notifications -> Logging still got a log file, and one at the default path
+    /// Options -> Logging still got a log file, and one at the default path
     /// even when a custom path was configured. This has to run before anything else touches
     /// the log, which is why it is registered first - and why it cannot be a unit test, the
     /// logger being a process-wide singleton that stays configured once anything has used it.
@@ -987,7 +909,7 @@ public static class SelfTest
     /// This is one of only two places outside
     /// <see cref="Messages.MessageWriters.TextLogMessageWriter"/> allowed to write to the log,
     /// and it is deliberate: the check exists to prove the sink reaches disk. Sending the
-    /// probe through the Options -> Notifications filter would test the filter instead, and
+    /// probe through the Options -> Logging filter would test the filter instead, and
     /// would report logging as broken to a user who had merely unticked Information. The filter
     /// is therefore reported rather than obeyed, so that a log arriving from a user says which
     /// categories were switched on when it was written.
@@ -1020,7 +942,7 @@ public static class SelfTest
     private static string OnOff(bool value) => value ? "on" : "off";
 
     /// <summary>
-    /// Proves, in the shipped binary, that Options -> Notifications -> Logging actually decides
+    /// Proves, in the shipped binary, that Options -> Logging actually decides
     /// what reaches the log file.
     /// </summary>
     /// <remarks>
@@ -1028,9 +950,8 @@ public static class SelfTest
     /// read back each time. The settings are changed in memory only and put back afterwards.
     /// Save() is never called, so the choices the user made survive a self-test run.
     /// <para>
-    /// Only the log writer is exercised. The popup writer shows a modal message box and the
-    /// notification panel writer needs a window, neither of which belongs in a run that has to
-    /// complete without anyone present.
+    /// Only the log writer is exercised. The message box writer shows a modal box, which does not
+    /// belong in a run that has to complete without anyone present.
     /// </para>
     /// </remarks>
     private static string CheckMessageRouting()
@@ -1109,7 +1030,7 @@ public static class SelfTest
         }
 
         string marker = $"routing {messageClass} {(allow ? "on" : "off")} {Guid.NewGuid():N}";
-        writer.Write(new Messages.Message(messageClass, marker, onlyLog: true));
+        writer.Write(new Messages.Message(messageClass, marker));
 
         if (!File.Exists(probe))
         {
@@ -1125,6 +1046,34 @@ public static class SelfTest
     }
 
     /// <summary>
+    /// Has a second instance dump this one, as the teardown watchdog does during a hang.
+    /// </summary>
+    /// <remarks>
+    /// Not a unit test: it needs the real executable to be the one running. The dump is deleted
+    /// again, and older ones, which may be a user's evidence, are left alone.
+    /// </remarks>
+    private static string CheckHangDump()
+    {
+        string path = HangDump.WriteForThisProcess();
+        try
+        {
+            using FileStream dump = File.OpenRead(path);
+            Span<byte> signature = stackalloc byte[4];
+            dump.ReadExactly(signature);
+            if (!signature.SequenceEqual("MDMP"u8))
+            {
+                throw new InvalidOperationException("The file written is not a minidump.");
+            }
+
+            return $"a second instance dumped this one: {dump.Length / 1024} KB";
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>
     /// Proves that messages collected before the writers exist are still handed over.
     /// </summary>
     /// <remarks>
@@ -1134,8 +1083,8 @@ public static class SelfTest
     private static string CheckMessageReplay()
     {
         var collector = new MessageCollector();
-        collector.AddMessage(MessageClass.InformationMsg, "replay probe 1", true);
-        collector.AddMessage(MessageClass.InformationMsg, "replay probe 2", true);
+        collector.AddMessage(MessageClass.InformationMsg, "replay probe 1");
+        collector.AddMessage(MessageClass.InformationMsg, "replay probe 2");
 
         var seen = new List<string>();
         collector.SubscribeAndReplay((o, args) =>
@@ -1156,7 +1105,7 @@ public static class SelfTest
             throw new InvalidOperationException($"Expected the 2 collected messages to be replayed, saw {seen.Count}.");
         }
 
-        collector.AddMessage(MessageClass.InformationMsg, "replay probe 3", true);
+        collector.AddMessage(MessageClass.InformationMsg, "replay probe 3");
 
         if (seen.Count != 3)
         {
@@ -1184,73 +1133,81 @@ public static class SelfTest
     }
 
     /// <summary>
-    /// Applies the saved panel arrangement to a scratch copy of the main window's splitters,
-    /// and reports both what was stored and what it came out as.
+    /// Applies the saved splitter position to a scratch connections Tab, and reports both what was
+    /// stored and what it came out as.
     /// </summary>
     /// <remarks>
-    /// The measurements are physical pixels and permille shares, and SplitterDistance throws
-    /// outright when a value does not fit its container. On the real form that happens during
-    /// Load, where it would take the whole window with it, so a saved layout that cannot be
-    /// applied has to be found here instead - on the only machine that can open the window at
-    /// all.
-    /// <para>
-    /// Read-only as far as the user is concerned: it restores onto throwaway controls and
-    /// never calls Settings.Save().
-    /// </para>
+    /// A splitter throws when a value does not fit its container. On the real form that happens
+    /// during Load, where it would take the whole window with it. Read-only as far as the user is
+    /// concerned: it never calls Settings.Save().
     /// </remarks>
-    private static string CheckPanelLayout()
+    private static string CheckConnectionsTabSplitter()
     {
-        using var form = new Form { ClientSize = new Size(1000, 600) };
-
-        SplitContainer splitLeft = ScratchSplitter(Orientation.Horizontal, FixedPanel.None, 60, 60);
-        SplitContainer splitDocuments = ScratchSplitter(Orientation.Horizontal, FixedPanel.None, 100, 60);
-        SplitContainer splitMain = ScratchSplitter(Orientation.Vertical, FixedPanel.Panel1, 100, 200);
-
-        var tabs = new DocumentTabControl { Dock = DockStyle.Fill };
-        splitDocuments.Panel1.Controls.Add(tabs);
-        splitMain.Panel1.Controls.Add(splitLeft);
-        splitMain.Panel2.Controls.Add(splitDocuments);
-        form.Controls.Add(splitMain);
+        using var form = new Form { ClientSize = new Size(1000, 600), ShowInTaskbar = false };
+        using var window = new ConnectionWindow();
+        window.EmbedIn(form);
         form.CreateControl();
+        TreeTabPage tab = window.Pages.AddTreeTab(new BaseWindow(), new BaseWindow());
+        ConnectionsTabSettings.Restore(tab);
 
-        var layout = new MainLayout(splitMain, splitLeft, splitDocuments, tabs);
-        layout.HostToolWindows(new BaseWindow(), new BaseWindow(), new BaseWindow());
-
-        MainLayoutSettings.Restore(layout, form.DeviceDpi);
-        MainLayoutState applied = layout.CaptureState();
-
-        Settings settings = Settings.Default;
-        string stored = settings.MainLayoutLeftColumnWidth <= 0
-            ? "nothing saved yet"
-            : $"{settings.MainLayoutLeftColumnWidth}px at {settings.MainFormDpi}dpi, " +
-              $"tree {settings.MainLayoutTreeSharePermille}/1000, " +
-              $"notifications {settings.MainLayoutNotificationsSharePermille}/1000";
-
-        return $"stored: {stored}\n" +
-               $"applied to a 1000x600 window at {form.DeviceDpi}dpi: " +
-               $"left column {applied.LeftColumnWidth}px, tree {applied.TreeSharePermille}/1000, " +
-               $"notifications {applied.NotificationsSharePermille}/1000\n" +
-               $"visible: tree={applied.ShowTree}, config={applied.ShowConfig}, " +
-               $"notifications={applied.ShowNotifications}";
+        int stored = Settings.Default.ConnectionsTabTreeSharePermille;
+        return $"stored: {(stored == 0 ? "nothing saved yet" : $"tree {stored}/1000")}, " +
+               $"applied to a {tab.Width} pixel wide page at {form.DeviceDpi}dpi: tree {tab.TreeSharePermille}/1000";
     }
 
     /// <summary>
-    /// A splitter sized before its panel minimums are set, because a fresh SplitContainer is
-    /// 150x100 and a minimum that leaves no room for the splitter throws.
+    /// Creates a real RDP control for a Session in the background while the connections Tab is
+    /// selected, then switches to it and back, and fails if its size is ever not that of the page.
     /// </summary>
-    private static SplitContainer ScratchSplitter(Orientation orientation, FixedPanel fixedPanel,
-                                                  int panel1Min, int panel2Min)
+    /// <remarks>
+    /// The control reads its size before it connects, and every resize after that renegotiates the
+    /// Session's resolution (ADR-0067). Nothing is connected.
+    /// </remarks>
+    private static string CheckConnectionsTabAndSessionSizes()
     {
-        var split = new SplitContainer
+        Rectangle workArea = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1024, 768);
+        using var form = new Form
         {
-            Size = new Size(1000, 600),
-            Orientation = orientation,
-            FixedPanel = fixedPanel
+            Size = new Size(workArea.Width * 3 / 5, workArea.Height * 3 / 5),
+            ShowInTaskbar = false
         };
-        split.Panel1MinSize = panel1Min;
-        split.Panel2MinSize = panel2Min;
-        split.Dock = DockStyle.Fill;
-        return split;
+        using var window = new ConnectionWindow();
+        window.EmbedIn(form);
+        TreeTabPage treeTab = window.Pages.AddTreeTab(new BaseWindow(), new BaseWindow());
+        form.Show();
+
+        var info = new mRemoteUG.Connection.ConnectionInfo { Name = "selftest", Hostname = "127.0.0.2" };
+        ConnectionTabPage tabPage = window.AddConnectionTab(info, inBackground: true)
+                                    ?? throw new InvalidOperationException("AddConnectionTab returned no tab page.");
+        var protocol = new RdpProtocol();
+        var interfaceControl = new mRemoteUG.Connection.InterfaceControl(tabPage, protocol, info);
+        protocol.InterfaceControl = interfaceControl;
+        if (!protocol.Initialize())
+        {
+            throw new InvalidOperationException("No RDP control could be created in the background.");
+        }
+
+        AxHost control = interfaceControl.Controls.OfType<AxHost>().Single();
+        bool treeStayed = window.Pages.SelectedPage == treeTab;
+        var resizes = new List<Size>();
+        Size inBackground = control.Size;
+        control.SizeChanged += (_, _) => resizes.Add(control.Size);
+        window.FinishBackgroundOpen(tabPage, protocol);
+        window.SelectTab(tabPage);
+        window.SelectTab(treeTab);
+        window.SelectTab(tabPage);
+        Size expected = window.Pages.ClientSize;
+        Size shown = control.Size;
+        protocol.Close();
+
+        string detail = $"page area {expected}, control in the background {inBackground}, shown {shown}; " +
+                        $"{resizes.Count} resize(s) while switching; connections Tab stayed selected={treeStayed}";
+        if (inBackground != expected || shown != expected || resizes.Count > 0 || !treeStayed)
+        {
+            throw new InvalidOperationException(detail);
+        }
+
+        return detail;
     }
 
     private static string CheckEmbeddedResources()
@@ -1682,7 +1639,7 @@ public static class SelfTest
             StartInfo =
             {
                 FileName = path,
-                Arguments = $"-raw 127.0.0.1 -P {port}",
+                ArgumentList = { "-raw", "127.0.0.1", "-P", port.ToString(CultureInfo.InvariantCulture) },
                 UseShellExecute = false
             }
         };
@@ -1883,139 +1840,6 @@ public static class SelfTest
                $"{received.ToString().TrimEnd()}\"";
     }
 
-    /// <summary>A hosted control usually has no Name of its own; say something either way.</summary>
-    private static string DescribeCombo(ComboBox combo) =>
-        string.IsNullOrEmpty(combo.Name) ? combo.GetType().Name : combo.Name;
-
-    /// <summary>
-    /// Drives a real per-monitor DPI change at every ToolStrip-hosted ComboBox.
-    /// </summary>
-    /// <remarks>
-    /// Moving the window from a 200% monitor to a 300% one killed the process. The measured
-    /// chain: WM_DPICHANGED_BEFOREPARENT reaches the hosted ComboBox's own window; WinForms
-    /// acts on it because ToolStripControlHost has given that control an explicitly set font;
-    /// scaling that font raises ComboBox.OnFontChanged, which - with AutoCompleteMode set -
-    /// recreates the control's window; and CreateWindowEx then failed with Win32 1400,
-    /// ERROR_INVALID_WINDOW_HANDLE. Nothing of this application's own code is on that stack.
-    /// <para>
-    /// This cannot be a unit test. WinForms only takes that path when the thread is
-    /// per-monitor V2 aware, which the test host is not and this process is - which is exactly
-    /// the case ADR-0013 says --selftest exists for.
-    /// </para>
-    /// <para>
-    /// One thing here is contrived, and only one: the window has not moved, so
-    /// <c>GetDpiForWindow</c> still answers the current DPI and WinForms would take its
-    /// "nothing changed" early return. <c>DeviceDpiInternal</c> is set to a different value
-    /// first, which is the same inequality a monitor move produces. Everything after that is
-    /// WinForms' own code running against a real window in a real per-monitor process.
-    /// </para>
-    /// <para>
-    /// A failure inside a WndProc reached through SendMessage does not necessarily come back
-    /// to the caller, so the count of exceptions that reached
-    /// <see cref="Application.ThreadException"/> is compared across the call as well.
-    /// </para>
-    /// <para>
-    /// **This does not reproduce the crash, and is not claimed to.** Measured: driving the path
-    /// here scales the font and recreates the window exactly as on the failing machine, and
-    /// then succeeds - so the recreation is necessary but not sufficient, and what the real
-    /// monitor move adds is not known. What is checked instead is the recreation itself, which
-    /// is where the crash happened: <c>RecreateHandleCore</c> was the frame that called
-    /// <c>CreateWindowEx</c>. A hosted ComboBox that keeps its window through a DPI change
-    /// cannot fail there at all, so that is the property worth holding onto.
-    /// </para>
-    /// </remarks>
-    private static string CheckDpiChangeOnHostedComboBoxes()
-    {
-#pragma warning disable IDE1006 // The name mirrors the Win32 API.
-        const int WM_DPICHANGED_BEFOREPARENT = 0x02E2;
-#pragma warning restore IDE1006
-
-        PropertyInfo? dpiProperty = typeof(Control).GetProperty(
-            "DeviceDpiInternal", BindingFlags.Instance | BindingFlags.NonPublic);
-        if (dpiProperty == null || !dpiProperty.CanWrite)
-        {
-            throw new InvalidOperationException(
-                "Control.DeviceDpiInternal is gone, so a DPI change cannot be driven here any more.");
-        }
-
-        var lines = new List<string>();
-        int drove = 0;
-
-        foreach (Type type in ConstructibleControls()
-                             .Where(t => typeof(ToolStrip).IsAssignableFrom(t)))
-        {
-            using var host = new Form { Width = 900, Height = 200, ShowInTaskbar = false };
-            ToolStrip? strip = null;
-            try
-            {
-                strip = Construct<ToolStrip>(type);
-            }
-            catch (Exception)
-            {
-                continue; // CheckFormsConstruct is what reports a type that will not construct
-            }
-
-            host.Controls.Add(strip);
-            host.Show();
-            Application.DoEvents();
-
-            foreach (ComboBox combo in strip.Items.OfType<ToolStripControlHost>()
-                                       .Select(i => i.Control)
-                                       .OfType<ComboBox>())
-            {
-                if (!combo.IsHandleCreated)
-                {
-                    continue;
-                }
-
-                int realDpi = combo.DeviceDpi;
-                nint handleBefore = combo.Handle;
-                float fontBefore = combo.Font.SizeInPoints;
-                int exceptionsBefore = CrashLogger.UiThreadExceptionCount;
-
-                dpiProperty.SetValue(combo, realDpi == 96 ? 144 : 96);
-                NativeMethods.SendMessage(combo.Handle, WM_DPICHANGED_BEFOREPARENT,
-                                          IntPtr.Zero, IntPtr.Zero);
-                Application.DoEvents();
-
-                int reached = CrashLogger.UiThreadExceptionCount - exceptionsBefore;
-                drove++;
-
-                bool recreated = handleBefore != combo.Handle;
-
-                lines.Add($"  {type.Name}.{DescribeCombo(combo)}: " +
-                          $"dpi {realDpi}, autocomplete {combo.AutoCompleteMode}, " +
-                          $"font {fontBefore}pt -> {combo.Font.SizeInPoints}pt, " +
-                          $"window {(recreated ? "RECREATED" : "kept")}");
-
-                if (reached > 0)
-                {
-                    throw new InvalidOperationException(
-                        $"A DPI change at {type.Name}.{DescribeCombo(combo)} put {reached} exception(s) " +
-                        "on the UI thread. That is the crash itself, reproduced here.");
-                }
-
-                if (recreated)
-                {
-                    throw new InvalidOperationException(
-                        $"A DPI change made {type.Name}.{DescribeCombo(combo)} recreate its window " +
-                        $"(autocomplete is {combo.AutoCompleteMode}). CreateWindowEx inside that " +
-                        "recreation is what failed with Win32 1400 when the window was moved from a " +
-                        "200% monitor to a 300% one.");
-                }
-            }
-
-            host.Close();
-        }
-
-        if (drove == 0)
-        {
-            lines.Add("  no ToolStrip-hosted ComboBox was reachable, so this proved nothing");
-        }
-
-        return $"drove a DPI change at {drove} hosted combo box(es)\n" + string.Join("\n", lines);
-    }
-
     /// <summary>
     /// Creates the newest RDP ActiveX control this machine offers and proves it can actually
     /// be driven through its newest interface.
@@ -2095,21 +1919,19 @@ public static class SelfTest
     /// placed by anchors, which the font-based autoscale of a DPI change scales; both are docked
     /// now. **This does not reproduce the overflow, and is not claimed to.** With the anchors, it
     /// measured the session panel a few pixels short of its tab page, never larger than its window.
-    /// What is checked is the property that broke, as an equality: the connection window fills its
-    /// document page, the tab control fills the connection window, the session panel fills its Tab
+    /// What is checked is the property that broke, as an equality: the connection window fills the
+    /// session area, <c>SessionPages</c> fills the connection window, the session panel fills its Tab
     /// page, and the RDP control and its window fill the session panel. A session panel short of its
     /// Tab is as wrong as one past it, because the session is sized from the panel.
     /// </para>
     /// <para>
     /// The message order is Windows' for a per-monitor V2 window: WM_DPICHANGED_BEFOREPARENT to
     /// the child tree, WM_DPICHANGED to the top-level window with a suggested rectangle, then
-    /// WM_DPICHANGED_AFTERPARENT. As in <see cref="CheckDpiChangeOnHostedComboBoxes"/>, the one
+    /// WM_DPICHANGED_AFTERPARENT. The one
     /// contrivance is <c>DeviceDpiInternal</c>, set to three quarters of the real DPI first,
     /// because a window that has not moved gives WinForms no inequality to act on. Three
     /// quarters is the ratio of the reported move, 144 to 192. The main window's DPI follow-up is
-    /// then posted from <c>DpiChanged</c> and runs the same sweep, as <c>FrmMain</c> does: that is
-    /// the pass that re-measures the tab strip, which is what shrank the hosted control inside an
-    /// unchanged connection window on the measured dock.
+    /// then posted from <c>DpiChanged</c> and runs the same sweep, as <c>FrmMain</c> does.
     /// </para>
     /// <para>
     /// Not covered, and said so in the report: the session resize itself. Nothing connects here,
@@ -2133,7 +1955,7 @@ public static class SelfTest
 
     /// <summary>
     /// One run of <see cref="CheckDpiChangeOnHostedRdpControl"/>, through the main window's real
-    /// layout: split containers, the document tabs, an embedded <see cref="ConnectionWindow"/>.
+    /// layout: an embedded <see cref="ConnectionWindow"/> with the connections Tab.
     /// </summary>
     /// <param name="windowGrows">
     /// True: the suggested rectangle is the window scaled by the DPI ratio, as when a window is
@@ -2179,24 +2001,20 @@ public static class SelfTest
             UI.Forms.FrmMain.FollowDpiChangeIn(host, e.DeviceDpiNew);
             followUps++;
         });
-        SplitContainer splitLeft = ScratchSplitter(Orientation.Horizontal, FixedPanel.None, 60, 60);
-        SplitContainer splitDocuments = ScratchSplitter(Orientation.Horizontal, FixedPanel.None, 100, 60);
-        SplitContainer splitMain = ScratchSplitter(Orientation.Vertical, FixedPanel.Panel1, 100, 200);
-        var documents = new DocumentTabControl { Dock = DockStyle.Fill };
-        splitDocuments.Panel1.Controls.Add(documents);
-        splitMain.Panel1.Controls.Add(splitLeft);
-        splitMain.Panel2.Controls.Add(splitDocuments);
-        host.Controls.Add(splitMain);
+        var content = new Panel { Dock = DockStyle.Fill };
+        host.Controls.Add(content);
+        var titleBar = new TitleBarStrip { Dock = DockStyle.Top };
+        host.Controls.Add(titleBar);
         host.Show();
 
-        var layout = new MainLayout(splitMain, splitLeft, splitDocuments, documents);
-        layout.HostToolWindows(new BaseWindow(), new BaseWindow(), new BaseWindow());
-        var window = new ConnectionWindow("selftest DPI");
-        layout.AddDocument(window);
+        var window = new ConnectionWindow();
+        window.EmbedIn(content);
+        window.Pages.AddTreeTab(new BaseWindow(), new BaseWindow());
+        titleBar.ShowTabsOf(window);
 
         var info = new mRemoteUG.Connection.ConnectionInfo { Name = "selftest", Hostname = "127.0.0.2" };
-        TabPage tabPage = window.AddConnectionTab(info)
-                          ?? throw new InvalidOperationException("AddConnectionTab returned no tab page.");
+        ConnectionTabPage tabPage = window.AddConnectionTab(info)
+                                    ?? throw new InvalidOperationException("AddConnectionTab returned no tab page.");
         var protocol = new RdpProtocol();
         var interfaceControl = new mRemoteUG.Connection.InterfaceControl(tabPage, protocol, info);
         protocol.InterfaceControl = interfaceControl;
@@ -2216,9 +2034,9 @@ public static class SelfTest
             dpiProperty.SetValue(control, fakeOldDpi);
         }
 
-        // The tab strip is measured from the DPI, and was measured at the real one when the window
-        // was built. Measured again at the old one, it has a size to change from, as on a real move.
-        window.RefreshTabMetrics(fakeOldDpi);
+        // The title bar is measured from the DPI, and was measured at the real one when it was built.
+        // Measured again at the old one, it has a size to change from, as on a real move.
+        titleBar.RefreshMetrics();
         PumpFor(100);
         lines.Add("  before: " + DescribeHostChain(host, window, tabPage, interfaceControl, rdpControl));
 
@@ -2249,7 +2067,7 @@ public static class SelfTest
         }
 
         lines.Add("  during: " + DescribeHostChain(host, window, tabPage, interfaceControl, rdpControl));
-        Size tabDuring = window.TabController.GetTabRect(0).Size;
+        Size tabDuring = titleBar.TabBounds(tabPage).Size;
         foreach (Control control in tree.Where(c => c != host))
         {
             NativeMethods.SendMessage(control.Handle, WM_DPICHANGED_AFTERPARENT, IntPtr.Zero, IntPtr.Zero);
@@ -2259,13 +2077,13 @@ public static class SelfTest
         lines.Add($"  drove {fakeOldDpi} -> {realDpi} DPI over {tree.Count} window(s); main window " +
                   $"suggested {DescribeRect(suggested)}; DPI follow-up ran {followUps} time(s), tab " +
                   $"{tabDuring.Width}x{tabDuring.Height} -> " +
-                  $"{window.TabController.GetTabRect(0).Width}x{window.TabController.GetTabRect(0).Height}");
+                  $"{titleBar.TabBounds(tabPage).Width}x{titleBar.TabBounds(tabPage).Height}");
         lines.Add("  after:  " + DescribeHostChain(host, window, tabPage, interfaceControl, rdpControl));
 
         var faults = new List<string>();
         if (followUps == 0)
         {
-            faults.Add("the posted DPI follow-up never ran, so the tab strip was not re-measured");
+            faults.Add("the posted DPI follow-up never ran, so the title bar was not re-measured");
         }
 
         var expected = Rectangle.FromLTRB(suggested.left, suggested.top, suggested.right, suggested.bottom);
@@ -2275,12 +2093,14 @@ public static class SelfTest
                        "did not run as labelled");
         }
 
-        // Each Tab is sized from its own title (#261): after the change it has to hold its icon,
-        // title and close button at the new DPI and in the new font, not the old monitor's.
-        faults.AddRange(window.TabsThatDoNotFit().Select(tab => "the Tab " + tab));
+        int titleBarHeight = UI.DpiScaling.Scale(TitleBarStrip.LogicalHeight, realDpi);
+        if (titleBar.Height != titleBarHeight)
+        {
+            faults.Add($"the title bar is {titleBar.Height} px high, not the {titleBarHeight} px of {realDpi} DPI");
+        }
 
         ExpectFills(faults, "the connection window", window, window.Parent);
-        ExpectFills(faults, "the tab control", window.TabController, window);
+        ExpectFills(faults, "the session area", window.Pages, window);
         ExpectFills(faults, "the session panel", interfaceControl, tabPage);
         ExpectFills(faults, "the RDP control", rdpControl, interfaceControl);
         NativeMethods.GetWindowRect(rdpControl.Handle, out NativeMethods.RECT actual);
@@ -2332,7 +2152,7 @@ public static class SelfTest
     /// read 144 from its new hosted control's <c>DeviceDpi</c> and came up at 150% on a 200%
     /// screen. Only a per-monitor V2 process has a <c>DeviceDpi</c> that can be stale at all, which
     /// is why this is here rather than a unit test. The staleness is made the same way as in
-    /// <see cref="CheckDpiChangeOnHostedComboBoxes"/>, through <c>DeviceDpiInternal</c>.
+    /// <see cref="CheckDpiChangeOnHostedRdpControl"/>, through <c>DeviceDpiInternal</c>.
     /// </remarks>
     private static string CheckWindowDpi()
     {
@@ -2360,13 +2180,13 @@ public static class SelfTest
         return report;
     }
 
-    private static string DescribeHostChain(Form host, ConnectionWindow window, TabPage tabPage,
+    private static string DescribeHostChain(Form host, ConnectionWindow window, ConnectionTabPage tabPage,
                                             Control interfaceControl, AxHost rdpControl)
     {
         NativeMethods.GetWindowRect(rdpControl.Handle, out NativeMethods.RECT actual);
         return $"main window {host.Bounds}, " +
                $"connection window client {window.ClientSize.Width}x{window.ClientSize.Height} " +
-               $"font {window.Font.SizeInPoints}pt, tab control {window.TabController.Bounds}, " +
+               $"font {window.Font.SizeInPoints}pt, session area {window.Pages.Bounds}, " +
                $"tab page client {tabPage.ClientSize.Width}x{tabPage.ClientSize.Height}, " +
                $"interface control {interfaceControl.Bounds}, " +
                $"RDP control {rdpControl.Width}x{rdpControl.Height} " +

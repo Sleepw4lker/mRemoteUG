@@ -79,8 +79,10 @@ public sealed class RegistryKeyChangeWatcher : IDisposable
 
     public RegistryKeyChangeWatcher(RegistryKey rootKey, string subKeyPath, bool watchSubtree = true)
     {
-        _rootKey = rootKey ?? throw new ArgumentNullException(nameof(rootKey));
-        _subKeyPath = subKeyPath ?? throw new ArgumentNullException(nameof(subKeyPath));
+        ArgumentNullException.ThrowIfNull(rootKey);
+        ArgumentNullException.ThrowIfNull(subKeyPath);
+        _rootKey = rootKey;
+        _subKeyPath = subKeyPath;
         _watchSubtree = watchSubtree;
     }
 

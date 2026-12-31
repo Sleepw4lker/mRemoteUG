@@ -19,10 +19,9 @@ using mRemoteUG.Connection;
 using mRemoteUG.Messages;
 using mRemoteUG.Messages.MessageWriters;
 using mRemoteUG.Tools;
-using mRemoteUG.UI.Controls;
 using mRemoteUG.UI.Menu;
-using mRemoteUG.UI.Panels;
 using mRemoteUG.UI.TaskDialog;
+using mRemoteUG.UI.TitleBar;
 using mRemoteUG.UI.Window;
 
 // ReSharper disable MemberCanBePrivate.Global
@@ -33,14 +32,13 @@ public partial class FrmMain
 {
     public static FrmMain Default { get; } = new FrmMain();
 
+    private readonly TitleBarFrame _frame;
     private bool _inSizeMove;
     private bool _inMouseActivate;
     private int _activatingMouseMessage;
     // Set by a WM_WINDOWPOSCHANGED that held back focusing a session whose focus takes the
     // foreground (OnWindowPosChanged); cleared by a click activation or a deactivation.
     private bool _sessionFocusDeferred;
-    private string? _connectionsFileName;
-    private bool _showFullPathInTitle;
     private readonly ScreenSelectionSystemMenu _screenSystemMenu;
     private ConnectionInfo? _selectedConnection;
     private readonly IList<IMessageWriter> _messageWriters = new List<IMessageWriter>();
@@ -49,31 +47,67 @@ public partial class FrmMain
     internal FullscreenHandler Fullscreen { get; set; }
 
     /// <summary>
-    /// The main window static layout: the left tool column, the document area and
-    /// the notifications strip.
-    /// </summary>
-    // Hides Control.Layout, the event, on purpose: nothing subscribes to it through FrmMain, and
-    // every caller of this property means the window's layout.
-    internal new MainLayout Layout { get; }
-
-    /// <summary>
-    /// The connection window whose selected Tab an activation focuses: the active document.
-    /// Replaced by tests, which host a connection window outside the main window's layout.
+    /// The connection window whose selected Tab an activation focuses.
+    /// Replaced by tests, which host a connection window outside the main window.
     /// </summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal Func<ConnectionWindow?> ActiveConnectionWindow { get; set; }
 
     private FrmMain()
     {
-        _showFullPathInTitle = Settings.Default.ShowCompleteConsPathInTitle;
+        // Before InitializeComponent, because the frame has to be there when the window is created.
+        _frame = new TitleBarFrame(this);
         InitializeComponent();
+        _frame.Strip = titleBar;
+        titleBar.Frame = _frame;
+        // The main menu sets its items in DropDownOpening, which comes before the
+        // pass on every drop-down whatever order the handlers were added in.
+        ToolStripItems.HideRedundantSeparatorsOnOpening(msMain);
         Fullscreen = new FullscreenHandler(this);
 
-        Layout = new MainLayout(splitMain, splitLeft, splitDocuments, tabDocuments);
-        Layout.ActiveDocumentChanged += Layout_ActiveDocumentChanged;
-        ActiveConnectionWindow = () => Layout.ActiveDocument as ConnectionWindow;
+        ActiveConnectionWindow = () => Runtime.SessionWindow;
 
         _screenSystemMenu = new ScreenSelectionSystemMenu(this);
+    }
+
+    /// <remarks>WinForms adds a title bar to the client size, and this window has none.</remarks>
+    protected override Size SizeFromClientSize(Size clientSize) =>
+        base.SizeFromClientSize(clientSize) - new Size(0, _frame.ExtraHeight(DeviceDpi));
+
+    /// <remarks>
+    /// Alt+F opens the menu, as in Edge and Chrome. The letter comes with Alt held down, or by itself
+    /// after Alt or F10 has selected the button.
+    /// </remarks>
+    protected override bool ProcessMnemonic(char charCode)
+    {
+        if (base.ProcessMnemonic(charCode))
+        {
+            return true;
+        }
+
+        if (char.ToUpperInvariant(charCode) != 'F' || (ModifierKeys != Keys.Alt && !mainMenu.Selected))
+        {
+            return false;
+        }
+
+        mainMenu.ShowDropDown();
+        mainMenu.DropDown.GetNextItem(null, ArrowDirection.Down)?.Select();
+        return true;
+    }
+
+    /// <remarks>
+    /// Ctrl+Alt+C has no menu entry, so no menu item carries it. A key press in any control of the
+    /// window gets here the same way as one that belongs to a menu item.
+    /// </remarks>
+    protected override bool ProcessCmdKey(ref System.Windows.Forms.Message msg, Keys keyData)
+    {
+        if (keyData != (Keys.Control | Keys.Alt | Keys.C))
+        {
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        ActiveConnectionWindow()?.FocusTreeOrConfig();
+        return true;
     }
 
     #region Properties
@@ -82,36 +116,6 @@ public partial class FrmMain
 
     public bool IsClosing { get; private set; }
 
-
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public string? ConnectionsFileName
-    {
-        get => _connectionsFileName;
-        set
-        {
-            if (_connectionsFileName == value)
-            {
-                return;
-            }
-            _connectionsFileName = value;
-            UpdateWindowTitle();
-        }
-    }
-
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public bool ShowFullPathInTitle
-    {
-        get => _showFullPathInTitle;
-        set
-        {
-            if (_showFullPathInTitle == value)
-            {
-                return;
-            }
-            _showFullPathInTitle = value;
-            UpdateWindowTitle();
-        }
-    }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public ConnectionInfo? SelectedConnection
@@ -139,22 +143,18 @@ public partial class FrmMain
 
         Startup.InitializeProgram(messageCollector);
 
-        msMain.Location = Point.Empty;
-        var settingsLoader = new SettingsLoader(this, messageCollector, _quickConnectToolStrip, msMain);
+        var settingsLoader = new SettingsLoader(this, messageCollector);
         settingsLoader.LoadSettings();
 
         SetMenuDependencies();
 
-        // Has to follow HostToolWindows: the restore sets panel visibility, and there
-        // is nothing to show or hide until the tool windows are in their panels. That
-        // is also why it cannot live in SettingsLoader with the rest of the settings.
-        Layout.HostToolWindows(AppWindows.TreeForm, AppWindows.ConfigForm, AppWindows.ErrorsForm);
-        MainLayoutSettings.Restore(Layout, DeviceDpi);
-
-        LockToolbarPositions(Settings.Default.LockToolbars);
-        Settings.Default.PropertyChanged += OnApplicationSettingChanged;
-
-        Runtime.WindowList = new WindowList();
+        Runtime.SessionWindow = new ConnectionWindow();
+        Runtime.SessionWindow.EmbedIn(pnlContent);
+        // Before any Session is opened, so that the application starts on the connections Tab. The
+        // settings are loaded by now, but there was nothing to restore into until this line.
+        ConnectionsTabSettings.Restore(
+            Runtime.SessionWindow.Pages.AddTreeTab(AppWindows.TreeForm, AppWindows.ConfigForm));
+        titleBar.ShowTabsOf(Runtime.SessionWindow);
 
         Runtime.ConnectionsService.ConnectionsLoaded += ConnectionsServiceOnConnectionsLoaded;
         Runtime.ConnectionsService.ConnectionsSaved += ConnectionsServiceOnConnectionsSaved;
@@ -171,23 +171,25 @@ public partial class FrmMain
         ApplyDpiFollowUp(DeviceDpi);
 
 
-        // The window is Opacity = 0 from the designer, so nothing above this line is
-        // visible to the user. Everything that decides how the window *looks* has run by
-        // now - settings, the tool windows, the restored layout, the menu text - so this
-        // is the earliest point at which showing it is honest.
+        // Nothing above this line is on screen: a form in Normal state stays hidden until Load
+        // returns, and the one call that would show it early - maximizing - is this one.
+        // Everything that decides how the window *looks* has run by now - settings, the tool
+        // windows, the restored layout, the menu text - so this is the earliest point at which
+        // showing it is honest. Maximized earlier, the window appeared at its restored size
+        // and then grew, half built.
         //
         // What follows it does not shape the window, and some of it is slow in proportion
         // to the connection file: reading and parsing it, one PBKDF2 derivation per stored
         // password, enumerating PuTTY's saved sessions, and then PreviousSessionOpener,
         // which opens every connection that was open last time - RDP controls and all.
-        // Run before the reveal, that is all black screen.
-        Opacity = 1;
+        // Run before the window appears, that is all waiting with nothing on screen.
+        settingsLoader.ApplyWindowState();
         startup.Stop();
         messageCollector.AddMessage(MessageClass.InformationMsg,
-            $"Main window shown after {startup.ElapsedMilliseconds} ms; loading connections", true);
+            $"Main window shown after {startup.ElapsedMilliseconds} ms; loading connections");
 
-        // Posted rather than called: this returns to the message loop first, so the window
-        // is painted before the load starts rather than after it.
+        // Posted rather than called, so that Load returns and WinForms shows the window first.
+        // CompleteStartup paints it before starting the load (see there).
         BeginInvoke(new Action(CompleteStartup));
     }
 
@@ -204,49 +206,31 @@ public partial class FrmMain
     /// </remarks>
     private void CompleteStartup()
     {
+        // Windows delivers posted messages ahead of WM_PAINT, so this callback runs before the
+        // window has been painted even once. Without this the window stayed blank until the
+        // connections had loaded.
+        Update();
+
         var load = Stopwatch.StartNew();
         try
         {
             CredsAndConsSetup.LoadCredsAndCons();
 
-            AppWindows.TreeForm.Focus();
+            // The tree, or a Session the user has selected while the last ones were opened.
+            Runtime.SessionWindow?.FocusInterfaceController();
 
             PuttySessionsManager.Instance.StartWatcher();
 
             _screenSystemMenu.BuildScreenList();
             SystemEvents.DisplaySettingsChanged += _screenSystemMenu.OnDisplayChanged;
 
-            //Fix missing general panel at the first run
-            if (Settings.Default.CreateEmptyPanelOnStartUp)
-            {
-                string panelName = !string.IsNullOrEmpty(Settings.Default.StartUpPanelName)
-                    ? Settings.Default.StartUpPanelName
-                    : Language.strNewPanel;
-
-                if (!PanelAdder.DoesPanelExist(panelName))
-                {
-                    PanelAdder.AddPanel(panelName);
-                }
-            }
-
             Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg,
-                $"Startup complete in {load.ElapsedMilliseconds} ms", true);
+                $"Startup complete in {load.ElapsedMilliseconds} ms");
         }
         catch (Exception ex)
         {
             Runtime.MessageCollector.AddExceptionMessage("Completing startup failed.", ex);
         }
-    }
-
-
-    private void OnApplicationSettingChanged(object? sender, PropertyChangedEventArgs propertyChangedEventArgs)
-    {
-        if (propertyChangedEventArgs.PropertyName != nameof(Settings.LockToolbars))
-        {
-            return;
-        }
-
-        LockToolbarPositions(Settings.Default.LockToolbars);
     }
 
     /// <summary>
@@ -297,7 +281,7 @@ public partial class FrmMain
     /// <remarks>
     /// Swept from here, for the whole window, because none of these are reachable from where
     /// they are declared: drop-down menus are separate windows that never receive a DPI change,
-    /// and the tool windows that own the other strips sit inside a tab page several parents
+    /// and the tool windows that own the other strips sit several parents
     /// away.
     /// <para>
     /// The font is the part that is easy to miss. A ToolStrip does <em>not</em> inherit its
@@ -349,16 +333,14 @@ public partial class FrmMain
         Runtime.MessageCollector.AddMessage(
             MessageClass.InformationMsg,
             $"DPI follow-up: dpi {dpi}, form font {Font.Name} {Font.SizeInPoints}pt, " +
-            $"device dpi {DeviceDpi}, strips {DpiScaling.ToolStripsOf(this).Count()}",
-            true);
+            $"device dpi {DeviceDpi}, strips {DpiScaling.ToolStripsOf(this).Count()}");
 
         foreach (ToolStrip strip in DpiScaling.ToolStripsOf(this))
         {
             before.TryGetValue(strip, out string? was);
             Runtime.MessageCollector.AddMessage(
                 MessageClass.InformationMsg,
-                $"DPI follow-up strip {strip.Name}: was {was ?? "(new)"}, now {Describe(strip)}",
-                true);
+                $"DPI follow-up strip {strip.Name}: was {was ?? "(new)"}, now {Describe(strip)}");
         }
     }
 
@@ -374,11 +356,9 @@ public partial class FrmMain
     {
         DpiScaling.FollowDpiChange(window, dpi, window.Font);
 
-        // TabControl.ItemSize is measured from the font but does not follow it - measured, it
-        // held 100x24 while the font doubled - so the connection tabs have to be told.
-        foreach (ConnectionWindow connectionWindow in DpiScaling.DescendantsOf(window).OfType<ConnectionWindow>())
+        foreach (TitleBarStrip strip in DpiScaling.DescendantsOf(window).OfType<TitleBarStrip>())
         {
-            connectionWindow.RefreshTabMetrics(dpi);
+            strip.RefreshMetrics();
         }
 
         // A hosted PuTTY is not a top-level window, so Windows never tells it the DPI changed and
@@ -390,15 +370,7 @@ public partial class FrmMain
                 dpi, "main window's DPI follow-up");
         }
 
-        // Same reason as the tabs: the quick connect entry field's width is computed from the
-        // font and the DPI rather than inherited from anything, and this pass is the only place
-        // that knows which DPI the window settled on.
-        foreach (QuickConnectToolStrip quickConnect in DpiScaling.DescendantsOf(window).OfType<QuickConnectToolStrip>())
-        {
-            quickConnect.RefreshEntryFieldMetrics(dpi);
-        }
-
-        // And the same again for the connection tree's search row, whose height is measured
+        // The same again for the connection tree's search row, whose height is measured
         // from the font it ends up with.
         foreach (ConnectionTreeWindow tree in DpiScaling.DescendantsOf(window).OfType<ConnectionTreeWindow>())
         {
@@ -414,17 +386,6 @@ public partial class FrmMain
             strip.Items.OfType<ToolStripItem>().Select(item => $"{item.Size.Width}x{item.Size.Height}"));
         return $"dpi {strip.DeviceDpi} glyphs {strip.ImageScalingSize.Width} " +
                $"font {strip.Font.SizeInPoints}pt height {strip.Height} items [{items}]";
-    }
-
-    private void LockToolbarPositions(bool shouldBeLocked)
-    {
-        var toolbars = new ToolStrip[] { _quickConnectToolStrip, msMain };
-        foreach (ToolStrip toolbar in toolbars)
-        {
-            toolbar.GripStyle = shouldBeLocked
-                ? ToolStripGripStyle.Hidden
-                : ToolStripGripStyle.Visible;
-        }
     }
 
     private void ConnectionsServiceOnConnectionsLoaded(
@@ -446,36 +407,19 @@ public partial class FrmMain
     private void SetMenuDependencies()
     {
         var connectionInitiator = new ConnectionInitiator();
-        fileMenu.TreeWindow = AppWindows.TreeForm;
-        fileMenu.ConnectionInitiator = connectionInitiator;
-
-        viewMenu.TsQuickConnect = _quickConnectToolStrip;
-        viewMenu.FullscreenHandler = Fullscreen;
-        viewMenu.MainForm = this;
-
-
-        _quickConnectToolStrip.ConnectionInitiator = connectionInitiator;
+        mainMenu.TreeWindow = AppWindows.TreeForm;
+        mainMenu.ConnectionInitiator = connectionInitiator;
+        mainMenu.FullscreenHandler = Fullscreen;
     }
 
     [SuppressMessage("Style", "IDE1006", Justification = "The name is wired in FrmMain.Designer.cs.")]
     private void frmMain_FormClosing(object sender, FormClosingEventArgs e)
     {
-        if (!(Runtime.WindowList == null || Runtime.WindowList.Count == 0))
+        int openConnections = Runtime.SessionWindow?.Pages.Tabs.Count ?? 0;
+        if (openConnections > 0)
         {
-            int openConnections = 0;
-            foreach (BaseWindow window in Runtime.WindowList)
-            {
-                var connectionWindow = window as ConnectionWindow;
-                if (connectionWindow != null)
-                {
-                    openConnections = openConnections + connectionWindow.TabController.TabPages.Count;
-                }
-            }
-
-            if (openConnections > 0
-                && (Settings.Default.ConfirmCloseConnection == (int)ConfirmCloseMode.All
-                    | (Settings.Default.ConfirmCloseConnection == (int)ConfirmCloseMode.Multiple & openConnections > 1)
-                    || Settings.Default.ConfirmCloseConnection == (int)ConfirmCloseMode.Exit))
+            if (ConfirmClosePolicy.ShouldConfirmClose(
+                    (ConfirmCloseMode)Settings.Default.ConfirmCloseConnection, openConnections, CloseScope.Application))
             {
                 DialogResult result = CTaskDialog.MessageBox(
                     this,
@@ -490,7 +434,8 @@ public partial class FrmMain
                     ESysIcons.Question);
                 if (CTaskDialog.VerificationChecked)
                 {
-                    Settings.Default.ConfirmCloseConnection--;
+                    Settings.Default.ConfirmCloseConnection = (int)ConfirmClosePolicy.Relaxed(
+                        (ConfirmCloseMode)Settings.Default.ConfirmCloseConnection);
                 }
                 if (result == DialogResult.No)
                 {
@@ -500,20 +445,54 @@ public partial class FrmMain
             }
         }
 
-        Shutdown.Cleanup(_quickConnectToolStrip, this);
+        // Before anything is torn down, so a No leaves the application as it was. A cancelled
+        // close raises no FormClosed, so the single-instance lock stays held (#307).
+        if (!Shutdown.SaveConnectionsBeforeExit(
+                Runtime.ConnectionsService,
+                Settings.Default.SaveConsOnExit,
+                e.CloseReason,
+                AskExitWithoutSaving))
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        Shutdown.Cleanup(this);
 
         IsClosing = true;
         ApplicationLifecycle.IsShuttingDown = true;
 
-        if (Runtime.WindowList != null)
-        {
-            foreach (BaseWindow window in Runtime.WindowList)
-            {
-                window.Close();
-            }
-        }
+        Runtime.SessionWindow?.CloseSessions();
 
         Debug.Print("[END] - " + Convert.ToString(DateTime.Now, CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>
+    /// Asked when the save at exit failed: Yes exits without the unsaved changes, No keeps the
+    /// application open to try again.
+    /// </summary>
+    [SuppressMessage("Performance", "CA1863",
+                     Justification = "The format is a localized resource read at run time; "
+                                     + "a cached CompositeFormat would freeze the UI language.")]
+    private bool AskExitWithoutSaving()
+    {
+        // The save's own error message may have gone to the log only (a failure that keeps
+        // recurring is shown once), so this one names the file itself.
+        DialogResult result = CTaskDialog.MessageBox(
+            this,
+            GeneralAppInfo.ProductName,
+            Language.strExitWithoutSavingMainInstruction,
+            string.Format(
+                CultureInfo.CurrentCulture,
+                Language.strExitWithoutSavingContent,
+                Runtime.ConnectionsService.ConnectionFileName),
+            "",
+            "",
+            "",
+            ETaskDialogButtons.YesNo,
+            ESysIcons.Warning,
+            ESysIcons.Warning);
+        return result == DialogResult.Yes;
     }
     #endregion
 
@@ -565,6 +544,11 @@ public partial class FrmMain
 
     protected override void WndProc(ref System.Windows.Forms.Message m)
     {
+        if (_frame.HandleMessage(ref m, base.WndProc))
+        {
+            return;
+        }
+
         // What to log once the base class has answered the message (see the end of this method).
         bool logMouseActivateAnswer = false;
         bool logFocusAfterActivate = false;
@@ -651,7 +635,7 @@ public partial class FrmMain
     /// </summary>
     internal static void LogActivation(string text)
     {
-        Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg, "Activation: " + text, true);
+        Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg, "Activation: " + text);
     }
 
     /// <summary>A window handle with the control it belongs to, when it is one of ours.</summary>
@@ -805,6 +789,22 @@ public partial class FrmMain
     {
         bool leftClick = ActivatingClickIsLeft(out string decidedFrom);
         string clicked = $"{controlThatWasClicked.GetType().Name} '{controlThatWasClicked.Name}'";
+        if (controlThatWasClicked is TitleBarStrip strip)
+        {
+            // To Windows the free part and the window buttons are title bar, and a click there
+            // reaches no control.
+            if (strip.HitTest(mousePosition) != TitleBarNative.HTCLIENT)
+            {
+                LogActivation($"click activation on {clicked}: on the caption; focusing the session");
+                ActivateConnection("click activation on the caption");
+                return;
+            }
+
+            // The strip gets the button-down itself, and gives the keyboard to a Session.
+            LogActivation($"click activation on {clicked}: left to the title bar");
+            return;
+        }
+
         if (controlThatWasClicked is TreeView ||
             controlThatWasClicked is ComboBox ||
             controlThatWasClicked is TextBox)
@@ -813,15 +813,12 @@ public partial class FrmMain
                           + $"(from {decidedFrom}), focused it, no click simulated");
             controlThatWasClicked.Focus();
         }
-        else if (controlThatWasClicked.CanSelect ||
-                 controlThatWasClicked is MenuStrip ||
-                 controlThatWasClicked is ToolStrip ||
-                 controlThatWasClicked is TabControl)
+        else if (!IsEmptyStripSpace(controlThatWasClicked, mousePosition) &&
+                 (controlThatWasClicked.CanSelect ||
+                  controlThatWasClicked is ToolStrip))
         {
             // Simulate a mouse event since one wasn't generated by Windows. The simulated event is
-            // a left button-down, so only for a left click: on the Tab strip a left button-down
-            // selects the Tab under it, and a right-click on an inactive Tab while PuTTY or another
-            // application had the foreground used to switch to that Tab this way.
+            // a left button-down, so only for a left click.
             if (leftClick)
             {
                 SimulateClick(controlThatWasClicked, mousePosition);
@@ -841,6 +838,16 @@ public partial class FrmMain
             ActivateConnection("click activation");
         }
     }
+
+    /// <summary>
+    /// Whether a click is on a menu bar or toolbar, but on none of its items.
+    /// </summary>
+    /// <remarks>
+    /// Passing such a click on does nothing but leave the keyboard on the strip instead of in the
+    /// session.
+    /// </remarks>
+    private static bool IsEmptyStripSpace(Control control, Point mousePosition) =>
+        control is ToolStrip strip && strip.GetItemAt(strip.PointToClient(mousePosition)) == null;
 
     /// <summary>
     /// Whether the click that is activating the main window gets the simulated left button-down:
@@ -904,31 +911,24 @@ public partial class FrmMain
     /// <param name="reason">What asked for it, for the activation log.</param>
     private void ActivateConnection(string reason)
     {
-        InterfaceControl? ifc = SelectedSession(out TabPage? tab);
+        InterfaceControl? ifc = SelectedSession(out ConnectionTabPage? tab);
         if (ifc == null || tab == null)
         {
+            // On the connections Tab, WinForms gives the keyboard back to the control that had it.
             return;
         }
 
         // A hosted PuTTY takes focus by becoming the foreground window, which deactivates this one.
-        LogActivation($"focusing the {ifc.Protocol.GetType().Name} session of the selected Tab '{tab.Text}' "
+        LogActivation($"focusing the {ifc.Protocol.GetType().Name} session of the selected Tab '{tab.Title}' "
                       + $"({reason})");
         ifc.Protocol.Focus();
-        ((ConnectionWindow?)ifc.FindForm())?.RefreshInterfaceController();
     }
 
     /// <summary>The session of the active connection window's selected Tab, if there is one.</summary>
-    private InterfaceControl? SelectedSession(out TabPage? tab)
+    private InterfaceControl? SelectedSession(out ConnectionTabPage? tab)
     {
-        tab = ActiveConnectionWindow()?.TabController.SelectedTab;
+        tab = ActiveConnectionWindow()?.Pages.SelectedTab;
         return (InterfaceControl?)tab?.Tag;
-    }
-
-    private void Layout_ActiveDocumentChanged(object? sender, EventArgs e)
-    {
-        ActivateConnection("active panel changed");
-        var connectionWindow = Layout.ActiveDocument as ConnectionWindow;
-        connectionWindow?.UpdateSelectedConnection();
     }
 
     internal void UpdateWindowTitle()
@@ -963,22 +963,4 @@ public partial class FrmMain
     }
 
     #endregion
-
-    #region Screen Stuff
-    public void SetDefaultLayout()
-    {
-        Layout.ResetToDefaults();
-    }
-    #endregion
-
-    private void ViewMenu_Opening(object sender, EventArgs e)
-    {
-        viewMenu.MMenView_DropDownOpening(sender, e);
-    }
-
-    [SuppressMessage("Style", "IDE1006", Justification = "The name is wired in FrmMain.Designer.cs.")]
-    private void mainFileMenu1_DropDownOpening(object sender, EventArgs e)
-    {
-        fileMenu.MMenFile_DropDownOpening(sender, e);
-    }
 }

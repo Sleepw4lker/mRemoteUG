@@ -12,6 +12,7 @@ public class RootNodeInfo : ContainerInfo
 {
     private string _name;
     private string _customPassword = "";
+    private bool _passwordProtected;
 
     public RootNodeInfo(RootNodeType rootType, string uniqueId)
         : base(uniqueId)
@@ -35,14 +36,24 @@ public class RootNodeInfo : ContainerInfo
     public override string Name
     {
         get { return _name; }
-        set { _name = value; }
+        set { SetField(ref _name, value ?? string.Empty, nameof(Name)); }
     }
 
-    [LocalizedAttributes.LocalizedCategory("strCategoryDisplay"),
+    /// <summary>
+    /// Whether the connections file has a password. Set from the grid, it asks for the password
+    /// and saves at once (ConfigWindow.ApplyRootPasswordChange); a security setting, so not under
+    /// Display with the name (#466). Ordered after Display, so the name stays first.
+    /// </summary>
+    [LocalizedAttributes.LocalizedCategory("strCategorySecurity", 2),
         Browsable(true),
         LocalizedAttributes.LocalizedDisplayName("strPasswordProtect"),
+        LocalizedAttributes.LocalizedDescription("strPropertyDescriptionPasswordProtect"),
         TypeConverter(typeof(MiscTools.YesNoTypeConverter))]
-    public new bool Password { get; set; }
+    public new bool Password
+    {
+        get { return _passwordProtected; }
+        set { SetField(ref _passwordProtected, value, nameof(Password)); }
+    }
 
     [Browsable(false)]
     public string PasswordString

@@ -79,8 +79,6 @@ namespace mRemoteUG.UI.Forms
             // chkPassword
             // 
             this.chkPassword.AutoSize = true;
-            this.chkPassword.Checked = true;
-            this.chkPassword.CheckState = System.Windows.Forms.CheckState.Checked;
             this.chkPassword.Location = new System.Drawing.Point(15, 55);
             this.chkPassword.Name = "chkPassword";
             this.chkPassword.Size = new System.Drawing.Size(72, 17);

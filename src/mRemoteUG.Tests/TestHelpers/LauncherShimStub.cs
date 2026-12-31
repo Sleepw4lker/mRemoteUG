@@ -7,6 +7,8 @@ namespace mRemoteUG.Tests.TestHelpers;
 /// <summary>
 /// Writes a file that identifies itself the way a Chocolatey ShimGen launcher does, so a test can
 /// point PuTTY's path at one without Chocolatey on the machine.
+/// <see cref="WritePutty(string, string, int, int)"/> writes one that identifies itself as a PuTTY
+/// of a given version instead, for the minimum-version check and the build detection.
 /// </summary>
 /// <remarks>
 /// A shim is told apart only by its version resource (FileDescription "ShimGen generated shim -
@@ -26,8 +28,29 @@ internal static class LauncherShimStub
     /// <summary>Writes the stub at <paramref name="path"/> with the given FileDescription.</summary>
     public static void Write(string path, string fileDescription)
     {
+        Write(path, fileDescription, null, 1, 0, null);
+    }
+
+    /// <summary>
+    /// Writes a stub that <c>PuttyTypeDetector</c> takes for PuTTY (InternalName "PuTTY") or
+    /// PuTTYNG ("PuTTYNG"), with the numeric file version <paramref name="major"/>.<paramref name="minor"/>.
+    /// </summary>
+    public static void WritePutty(string path, string internalName, int major, int minor)
+    {
+        WritePutty(path, internalName, major, minor, null);
+    }
+
+    /// <summary>As above, with a ProductVersion string, which is where Xming's PuTTY names itself.</summary>
+    public static void WritePutty(string path, string internalName, int major, int minor, string? productVersion)
+    {
+        Write(path, "SSH, Telnet, Rlogin, and SUPDUP client", internalName, major, minor, productVersion);
+    }
+
+    private static void Write(string path, string fileDescription, string? internalName, int major, int minor,
+                              string? productVersion)
+    {
         File.Copy(typeof(LauncherShimStub).Assembly.Location, path, true);
-        byte[] resource = BuildVersionResource(fileDescription);
+        byte[] resource = BuildVersionResource(fileDescription, internalName, major, minor, productVersion);
 
         IntPtr update = BeginUpdateResource(path, true);
         if (update == IntPtr.Zero)
@@ -50,20 +73,32 @@ internal static class LauncherShimStub
     }
 
     /// <summary>A VS_VERSIONINFO with one string table (en-US, Unicode) holding FileDescription.</summary>
-    private static byte[] BuildVersionResource(string fileDescription)
+    private static byte[] BuildVersionResource(string fileDescription, string? internalName, int major, int minor,
+                                                string? productVersion)
     {
         byte[] fixedFileInfo = new byte[52];
         BitConverter.GetBytes(0xFEEF04BDu).CopyTo(fixedFileInfo, 0); // dwSignature
         BitConverter.GetBytes(0x00010000u).CopyTo(fixedFileInfo, 4); // dwStrucVersion
-        BitConverter.GetBytes(0x00010000u).CopyTo(fixedFileInfo, 8); // dwFileVersionMS: 1.0
+        BitConverter.GetBytes((uint)((major << 16) | minor)).CopyTo(fixedFileInfo, 8); // dwFileVersionMS
         BitConverter.GetBytes(0x00000004u).CopyTo(fixedFileInfo, 32); // dwFileOS: VOS__WINDOWS32
         BitConverter.GetBytes(0x00000001u).CopyTo(fixedFileInfo, 36); // dwFileType: VFT_APP
 
         // FileVersionInfo takes a string table only if it has a FileVersion; without one it moves
         // on to its fallback code pages and reads every string back empty.
         byte[] description = Text("FileDescription", fileDescription);
-        byte[] fileVersion = Text("FileVersion", "1.0.0.0");
-        byte[] stringTable = Block("040904B0", [], 0, true, description, fileVersion);
+        byte[] fileVersion = Text("FileVersion", $"{major}.{minor}.0.0");
+        var strings = new List<byte[]> { description, fileVersion };
+        if (internalName is not null)
+        {
+            strings.Add(Text("InternalName", internalName));
+        }
+
+        if (productVersion is not null)
+        {
+            strings.Add(Text("ProductVersion", productVersion));
+        }
+
+        byte[] stringTable = Block("040904B0", [], 0, true, [.. strings]);
         byte[] stringFileInfo = Block("StringFileInfo", [], 0, true, stringTable);
 
         byte[] translation = new byte[4];

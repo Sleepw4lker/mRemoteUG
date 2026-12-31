@@ -37,14 +37,21 @@ public class Pkcs5S2KeyGenerator
     public byte[] DeriveKey(string password, byte[] salt)
     {
         byte[] passwordBytes = PasswordToBytes(password);
-        return Pbkdf2HmacSha1(passwordBytes, salt, _iterations, _keyBitSize / 8);
+        try
+        {
+            return Pbkdf2HmacSha1(passwordBytes, salt, _iterations, _keyBitSize / 8);
+        }
+        finally
+        {
+            // The password string itself cannot be wiped (ADR-0048), but this copy can.
+            CryptographicOperations.ZeroMemory(passwordBytes);
+        }
     }
 
     // Matches BouncyCastle's PbeParametersGenerator.Pkcs5PasswordToBytes: each character's
     // low byte, not a full UTF-8 encoding (only differs from UTF-8 for non-ASCII passwords).
     private static byte[] PasswordToBytes(string password)
     {
-        password = password ?? "";
         byte[] bytes = new byte[password.Length];
         for (int i = 0; i < password.Length; i++)
         {

@@ -7,7 +7,7 @@ namespace mRemoteUG.Tools;
 /// <summary>
 /// Resolves the PuTTY executable used by <see cref="Connection.Protocol.PuttyBase"/>.
 /// mRemoteUG no longer bundles PuTTYNG.exe, so PuTTY is supplied by the user: either
-/// configured explicitly under Tools > Options > Advanced, or discovered next to
+/// configured explicitly under Options > Advanced, or discovered next to
 /// mRemoteUG.exe / on PATH so a drop-in install still works.
 /// </summary>
 public static class PuttyPathProvider
@@ -52,17 +52,31 @@ public static class PuttyPathProvider
     /// <summary>
     /// A message explaining why PuTTY cannot be launched, or null when it can.
     /// </summary>
+    public static string? GetUnusableReason()
+    {
+        return Check(FileVersionInfo.GetVersionInfo).UnusableReason;
+    }
+
+    /// <summary>
+    /// The executable a connect would start, the build it is, and why it cannot be used, or a
+    /// null reason when it can.
+    /// </summary>
+    /// <param name="readVersionInfo">
+    /// Reads the executable's version resource: <see cref="FileVersionInfo.GetVersionInfo"/>,
+    /// except in the tests that count the reads.
+    /// </param>
     [SuppressMessage("Performance", "CA1863",
                      Justification = "The format is a localized resource read at run time; "
                                      + "a cached CompositeFormat would freeze the UI language.")]
-    public static string? GetUnusableReason()
+    internal static PuttyCheck Check(Func<string, FileVersionInfo> readVersionInfo)
     {
         string path = ConfiguredPath;
         if (path.Length > 0)
         {
             if (!SafeFileExists(path))
             {
-                return string.Format(CultureInfo.CurrentCulture, Language.strPuttyPathNotFound, path);
+                return new PuttyCheck(path, PuttyTypeDetector.PuttyType.Unknown,
+                    string.Format(CultureInfo.CurrentCulture, Language.strPuttyPathNotFound, path));
             }
         }
         else
@@ -70,13 +84,81 @@ public static class PuttyPathProvider
             path = Discover();
             if (path.Length == 0)
             {
-                return Language.strPuttyPathNotConfigured;
+                return new PuttyCheck(path, PuttyTypeDetector.PuttyType.Unknown, Language.strPuttyPathNotConfigured);
             }
         }
 
-        return IsLauncherShim(path)
-            ? string.Format(CultureInfo.CurrentCulture, Language.strPuttyPathIsLauncherShim, path)
-            : null;
+        // One read for the shim test, the build and its version (#386). Null only when the file
+        // went between the existence check and here, which reads as an unrecognised build.
+        FileVersionInfo? info = PuttyTypeDetector.ReadVersionInfo(path, readVersionInfo);
+        if (info != null && IsLauncherShim(info))
+        {
+            return new PuttyCheck(path, PuttyTypeDetector.TypeOf(info),
+                string.Format(CultureInfo.CurrentCulture, Language.strPuttyPathIsLauncherShim, path));
+        }
+
+        PuttyTypeDetector.PuttyType type =
+            info == null ? PuttyTypeDetector.PuttyType.Unknown : PuttyTypeDetector.TypeOf(info);
+        Version? version = info == null ? null : PuttyTypeDetector.VersionOf(info);
+        return new PuttyCheck(path, type, GetUnsupportedBuildReason(path, type, version));
+    }
+
+    /// <summary>What <see cref="Check"/> found: the path, its build, and the refusal, if any.</summary>
+    internal sealed record PuttyCheck(string Path, PuttyTypeDetector.PuttyType Type, string? UnusableReason);
+
+    /// <summary>The first stock PuTTY that reads <c>-pwfile</c>.</summary>
+    internal static Version MinimumPuttyVersion { get; } = new Version(0, 77);
+
+    /// <summary>The first PuTTYNG tag whose source carries <c>-pwfile</c>.</summary>
+    internal static Version MinimumPuttyNgVersion { get; } = new Version(0, 78);
+
+    /// <summary>
+    /// A message refusing a build that cannot take the SSH password from a file, or null for one
+    /// that can.
+    /// </summary>
+    /// <remarks>
+    /// The password reaches PuTTY only through <c>-pwfile</c> (#291): a command line can be read
+    /// by every other process of the same user, by administrators and by security tooling.
+    /// <c>-pwfile</c> arrived in PuTTY 0.77. PuTTYNG has it from its v0.78 tag on: that tag's
+    /// cmdline.c carries upstream's <c>-pwfile</c> block, and later tags build upstream PuTTY with
+    /// patches that leave the password options alone. KiTTY, Xming's PuTTY and anything not
+    /// recognised number their versions their own way, and whether they read <c>-pwfile</c> is
+    /// not known, so they are refused like a build too old or one whose version cannot be read.
+    /// Refused for every connection, with or without a password, before anything is started,
+    /// the way the launcher shim is.
+    /// </remarks>
+    [SuppressMessage("Performance", "CA1863",
+                     Justification = "The format is a localized resource read at run time; "
+                                     + "a cached CompositeFormat would freeze the UI language.")]
+    internal static string? GetUnsupportedBuildReason(string path, PuttyTypeDetector.PuttyType type, Version? version)
+    {
+        (string name, Version minimum)? supported = type switch
+        {
+            PuttyTypeDetector.PuttyType.Putty => ("PuTTY", MinimumPuttyVersion),
+            PuttyTypeDetector.PuttyType.PuttyNg => ("PuTTYNG", MinimumPuttyNgVersion),
+            _ => null
+        };
+
+        if (supported is not { } build)
+        {
+            return string.Format(CultureInfo.CurrentCulture, Language.strPuttyBuildNotSupported, path,
+                type switch
+                {
+                    PuttyTypeDetector.PuttyType.Kitty => "KiTTY",
+                    PuttyTypeDetector.PuttyType.Xming => "Xming's PuTTY",
+                    _ => "not recognised as PuTTY"
+                },
+                MinimumPuttyVersion.ToString(2), MinimumPuttyNgVersion.ToString(2));
+        }
+
+        if (version is not null && version >= build.minimum)
+        {
+            return null;
+        }
+
+        string found = version is null ? $"{build.name} with no readable version" : $"{build.name} {version}";
+        return string.Format(CultureInfo.CurrentCulture, Language.strPuttyVersionTooOld, path, found,
+            $"{build.name} {build.minimum.ToString(2)}");
     }
 
     /// <summary>
@@ -86,7 +168,7 @@ public static class PuttyPathProvider
     /// <remarks>
     /// Such a shim can never be hosted - the process this application starts exits at once and
     /// owns no window - and the PuTTY it started is out of reach once the connect has failed, so
-    /// it stays open, logged in with the -l/-pw credentials (#250). Refusing the shim before
+    /// it stays open, logged in with the connection's credentials (#250). Refusing the shim before
     /// anything is started was chosen over killing the process tree afterwards: the shim's child
     /// outlives its parent, and Windows keeps no link to it that could be followed reliably.
     /// The shim is told apart by its version resource; reading the target path out of it would
@@ -97,14 +179,18 @@ public static class PuttyPathProvider
     {
         try
         {
-            return (FileVersionInfo.GetVersionInfo(path).FileDescription ?? string.Empty)
-                .Contains("Chocolatey Shim", StringComparison.Ordinal);
+            return IsLauncherShim(FileVersionInfo.GetVersionInfo(path));
         }
         catch (Exception)
         {
             // A path that cannot be read is reported by the existence check, not here.
             return false;
         }
+    }
+
+    private static bool IsLauncherShim(FileVersionInfo info)
+    {
+        return (info.FileDescription ?? string.Empty).Contains("Chocolatey Shim", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -166,12 +252,8 @@ public static class PuttyPathProvider
         {
             foreach (string name in s_probeNames)
             {
-                string candidate;
-                try
-                {
-                    candidate = Path.Combine(root, name);
-                }
-                catch (ArgumentException)
+                string? candidate = CombineOrNull(root, name);
+                if (candidate is null)
                 {
                     continue;
                 }
@@ -184,6 +266,20 @@ public static class PuttyPathProvider
         }
 
         return string.Empty;
+
+        // A value, not an assignment inside the try: mutation testing removes statements, and a
+        // removed assignment would leave the local unassigned and the method unmeasured (#390).
+        static string? CombineOrNull(string root, string name)
+        {
+            try
+            {
+                return Path.Combine(root, name);
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+        }
     }
 
     private static IEnumerable<string> SplitPath()

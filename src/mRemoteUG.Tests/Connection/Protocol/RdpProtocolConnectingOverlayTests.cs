@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol;
 using mRemoteUG.Connection.Protocol.RDP;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.UI.Controls;
 using mRemoteUG.UI.Window;
 
@@ -40,15 +41,18 @@ public class RdpProtocolConnectingOverlayTests
     [SetUp]
     public void Setup()
     {
-        _window = new ConnectionWindow("connecting overlay panel");
+        _window = new ConnectionWindow();
         _window.Show();
     }
 
     [TearDown]
     public void TearDown()
     {
-        try { _protocol?.Close(); } catch (Exception) { /* the test may already have closed it */ }
-        Pump();
+        if (_protocol != null)
+        {
+            try { _protocol.Close(); } catch (Exception) { /* the test may already have closed it */ }
+            MessagePump.UntilIdle();
+        }
         DeferredControlDisposal.ResetForTests();
         _protocol = null;
         _window?.Dispose();
@@ -87,22 +91,48 @@ public class RdpProtocolConnectingOverlayTests
         // What the close path does share with every other way the wait ends is
         // HideTheConnectingOverlay, so that much is pinned here and the rest is logged rather
         // than asserted - see the "Connecting overlay" lines in mRemoteUG.log.
+        //
+        // Asserted at the Closed event, not after Close() returns. The last stage of the
+        // teardown disposes the InterfaceControl, and that dispose takes every child with it,
+        // the overlay included, so afterwards the overlay is gone whether
+        // HideTheConnectingOverlay ran or not. The Closed event is raised one stage earlier,
+        // while the InterfaceControl still stands, so only HideTheConnectingOverlay can have
+        // taken the overlay away by then.
         InterfaceControl interfaceControl = HostAnRdpSession("127.0.0.2");
-        Assert.That(interfaceControl.Controls.OfType<ConnectingOverlay>().Any(), Is.True,
+        ConnectingOverlay? overlay = interfaceControl.Controls.OfType<ConnectingOverlay>().SingleOrDefault();
+        Assert.That(overlay, Is.Not.Null,
                     "Nothing was covering the session, so this test proves nothing.");
 
-        _protocol.Close();
-        Pump();
+        bool? interfaceControlDisposedAtClosed = null;
+        bool? overlayHostedAtClosed = null;
+        _protocol.Closed += _ =>
+        {
+            interfaceControlDisposedAtClosed = interfaceControl.IsDisposed;
+            overlayHostedAtClosed = interfaceControl.Controls.Contains(overlay);
+        };
 
-        Assert.That(interfaceControl.Controls.OfType<ConnectingOverlay>().Any(), Is.False,
-                    "The overlay outlived the session it was covering.");
+        _protocol.Close();
+        MessagePump.UntilIdle();
+
+        Assert.That(interfaceControlDisposedAtClosed, Is.False,
+                    "The Closed event was not raised, or the InterfaceControl was already "
+                    + "disposed by then, so this test proves nothing.");
+        Assert.Multiple(() =>
+        {
+            Assert.That(overlayHostedAtClosed, Is.False,
+                        "The overlay was still in front of the session when the rest of the "
+                        + "application was told it had closed: nothing but the InterfaceControl's "
+                        + "own dispose would have taken it away.");
+            Assert.That(overlay!.IsDisposed, Is.True,
+                        "The overlay outlived the session it was covering.");
+        });
     }
 
     [MemberNotNull(nameof(_protocol))]
     private InterfaceControl HostAnRdpSession(string hostname)
     {
         var connectionInfo = new ConnectionInfo { Name = "server1", Hostname = hostname };
-        TabPage tabPage = _window.AddConnectionTab(connectionInfo)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(connectionInfo)
             ?? throw new AssertionException("AddConnectionTab returned no tab page.");
 
         _protocol = new RdpProtocol();
@@ -111,16 +141,7 @@ public class RdpProtocolConnectingOverlayTests
 
         Assert.That(_protocol.Initialize(), Is.True,
                     "RdpProtocol.Initialize() failed - no RDP ActiveX control could be created.");
-        Pump();
+        MessagePump.UntilIdle();
         return interfaceControl;
-    }
-
-    private static void Pump()
-    {
-        for (int i = 0; i < 40; i++)
-        {
-            Application.DoEvents();
-            Thread.Sleep(5);
-        }
     }
 }

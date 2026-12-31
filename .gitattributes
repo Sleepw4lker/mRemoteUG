@@ -8,7 +8,14 @@
 *.psm1 text eol=lf
 *.psd1 text eol=lf
 
+# Golden files: compared byte for byte with what a save writes, line endings included.
+src/mRemoteUG.Tests/Resources/Golden/** -text
+
 *.png binary
 *.ico binary
 *.dll binary
 *.exe binary
+
+# Every PR adds its entry at the top of the same Unreleased list. Union keeps both sides' lines
+# instead of reporting a conflict; the order within a section may need tidying before a release.
+CHANGELOG.TXT merge=union

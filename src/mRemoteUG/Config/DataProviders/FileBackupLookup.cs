@@ -1,5 +1,7 @@
 using System.Globalization;
 
+using mRemoteUG.Config.Connections;
+
 namespace mRemoteUG.Config.DataProviders;
 
 /// <summary>
@@ -19,14 +21,18 @@ internal static class FileBackupLookup
     private static readonly TimeSpan s_futureTolerance = TimeSpan.FromDays(1);
 
     /// <summary>True when the options say no backups are taken, either way they can say it.</summary>
-    public static bool AreSwitchedOff =>
-        !mRemoteUG.Settings.Default.BackupFileEnabled || mRemoteUG.Settings.Default.BackupFileKeepCount == 0;
+    public static bool AreSwitchedOff => FileBackupSettings.FromUserSettings().AreSwitchedOff;
 
     /// <summary>
     /// Every backup of <paramref name="filePath"/> on disk, newest first; backups taken at the
     /// same time come in descending ordinal order of their names. Empty when the path has no
     /// folder. Lists backups even when they are switched off.
     /// </summary>
+    /// <remarks>
+    /// Never lists a file in the <see cref="ConnectionsFileUpgrade.CopyFolderName"/> folder, the
+    /// copy kept before an upgrade to format 3.0: the pruner deletes what this lists, and a backup
+    /// name format that names that folder would otherwise match the copy.
+    /// </remarks>
     public static IReadOnlyList<FileBackup> NewestFirst(string filePath)
     {
         string fileName = Path.GetFileName(filePath);
@@ -45,6 +51,7 @@ internal static class FileBackupLookup
         DateTime latestPlausibleBackup = DateTime.UtcNow + s_futureTolerance;
 
         return files
+            .Where(file => !ConnectionsFileUpgrade.IsInCopyFolder(file, filePath))
             .Select(file => new FileBackup(file, BackupTimeUtc(file, nameTimestamp, latestPlausibleBackup)))
             .OrderByDescending(backup => backup.TakenUtc)
             .ThenByDescending(backup => backup.Path, StringComparer.Ordinal)

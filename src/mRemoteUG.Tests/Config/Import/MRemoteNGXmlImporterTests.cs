@@ -1,4 +1,4 @@
-using System.Security;
+using System.Xml;
 
 using mRemoteUG.App;
 using mRemoteUG.Config.Import;
@@ -22,6 +22,7 @@ public class MRemoteNGXmlImporterTests
     private const string ConnectionPassword = "con1's password";
 
     private static readonly string[] s_folderCon1Arguments = { "folder", "con1" };
+    private static readonly string[] s_con0Arguments = { "con0" };
 
     // Rebuilt for every test in Setup: each test imports from a directory of its own, and
     // _requestor records the prompts of one test only.
@@ -97,7 +98,8 @@ public class MRemoteNGXmlImporterTests
         {
             Assert.That(
                 recorder.Messages.Where(message => message.Class == MessageClass.ErrorMsg),
-                Has.Exactly(1).Matches<IMessage>(message => message.Text.Contains(missingFile)));
+                Has.Exactly(1).Matches<IMessage>(message => message!.Text.Contains(missingFile)
+                                                               && message.BoxKind == MessageBoxKind.UserAction));
             Assert.That(recorder.Messages.Count(message => message.Class == MessageClass.ErrorMsg), Is.EqualTo(1));
             Assert.That(destination.Children, Is.Empty);
         });
@@ -230,12 +232,104 @@ public class MRemoteNGXmlImporterTests
         });
     }
 
+    /// <summary>
+    /// A file with one connection that cannot be read is not imported at all: neither the
+    /// connections before it nor a half-read copy of it.
+    /// </summary>
+    [Test]
+    public void AFileWithAnUnreadableConnectionImportsNothing()
+    {
+        var file = new XmlDocument();
+        file.LoadXml(SerializedFile());
+        var con1 = (XmlElement)file.SelectSingleNode("//Node[@Name='con1']")!;
+        con1.SetAttribute("Password", new AeadCryptographyProvider().Encrypt(
+            "secret", "another file's password"));
+        File.WriteAllText(_fileName, file.OuterXml);
+        var destination = new ContainerInfo { Name = "destination" };
+
+        Assert.That(() => new MRemoteNGXmlImporter(_requestor.Request).Import(_fileName, destination),
+                    Throws.InstanceOf<InvalidDataException>().With.Message.Contains("\"con1\""));
+
+        Assert.That(destination.Children, Is.Empty);
+    }
+
     [Test]
     public void AnUnprotectedFileNeverAsksForAPassword()
     {
         new MRemoteNGXmlImporter(_requestor.Request).Import(_fileName, new ContainerInfo());
 
         Assert.That(_requestor.AskedFor, Is.Empty);
+    }
+
+    /// <summary>
+    /// An import is a copy: importing one file twice gives every connection and folder an Id of
+    /// its own. Both copies used to carry the file's Ids, so a connection of the pair was not
+    /// reopened at startup and closing one tab took the other's entry with it.
+    /// </summary>
+    [Test]
+    public void ImportingTheSameFileTwiceGivesEveryNodeADistinctId()
+    {
+        var destination = new ContainerInfo { Name = "destination" };
+        var importer = new MRemoteNGXmlImporter(_requestor.Request);
+
+        importer.Import(_fileName, destination);
+        importer.Import(_fileName, destination);
+
+        var ids = destination.GetRecursiveChildList().Select(node => node.ConstantID).ToList();
+        Assert.Multiple(() =>
+        {
+            // Two copies of a file-named folder holding a folder, con0 and con1.
+            Assert.That(ids, Has.Count.EqualTo(8));
+            Assert.That(ids, Is.Unique);
+        });
+    }
+
+    /// <summary>Importing the file that is open adds no Id the tree already has.</summary>
+    [Test]
+    public void ImportingTheOpenFileAddsNoIdAlreadyInTheTree()
+    {
+        ConnectionTreeModel open = new XmlConnectionsDeserializer().Deserialize(File.ReadAllText(_fileName))!;
+        RootNodeInfo root = open.RootNodes.OfType<RootNodeInfo>().First();
+        var openIds = root.GetRecursiveChildList().Select(node => node.ConstantID).ToList();
+        Assert.That(openIds, Has.Count.EqualTo(3), "the open file's folder, con0 and con1");
+
+        new MRemoteNGXmlImporter(_requestor.Request).Import(_fileName, root);
+
+        var imported = (ContainerInfo)root.Children.Last();
+        var importedIds = imported.GetRecursiveChildList().Select(node => node.ConstantID).ToList();
+        Assert.Multiple(() =>
+        {
+            Assert.That(importedIds, Has.Count.EqualTo(3));
+            Assert.That(importedIds, Has.None.AnyOf(openIds.ToArray<object>()));
+            Assert.That(root.GetRecursiveChildList().Select(node => node.ConstantID), Is.Unique);
+        });
+    }
+
+    /// <summary>
+    /// New Ids do not change the shape: the folder still holds con0, each node's Parent is the
+    /// folder it sits in, and every setting other than the Id comes across.
+    /// </summary>
+    [Test]
+    public void AnImportedSubtreeKeepsItsStructure()
+    {
+        var destination = new ContainerInfo { Name = "destination" };
+
+        new MRemoteNGXmlImporter(_requestor.Request).Import(_fileName, destination);
+
+        var imported = (ContainerInfo)destination.Children.Single();
+        var folder = imported.Children.First() as ContainerInfo;
+        ConnectionInfo con1 = imported.Children.Last();
+        Assert.Multiple(() =>
+        {
+            Assert.That(imported.Parent, Is.SameAs(destination));
+            Assert.That(folder?.Name, Is.EqualTo("folder"));
+            Assert.That(folder?.Parent, Is.SameAs(imported));
+            Assert.That(folder?.Children.Select(node => node.Name), Is.EqualTo(s_con0Arguments));
+            Assert.That(folder?.Children.Single().Parent, Is.SameAs(folder));
+            Assert.That(con1.Name, Is.EqualTo("con1"));
+            Assert.That(con1.Parent, Is.SameAs(imported));
+            Assert.That(con1.Password, Is.EqualTo(ConnectionPassword));
+        });
     }
 
     /// <summary>
@@ -252,10 +346,9 @@ public class MRemoteNGXmlImporterTests
         var model = new ConnectionTreeModel();
         model.AddRootNode(rootNode);
 
-        ICryptographyProvider cryptographyProvider = new AeadCryptographyProvider();
-        var nodeSerializer = new XmlConnectionNodeSerializer(
-            cryptographyProvider, rootNode.PasswordString.ConvertToSecureString(), new SaveFilter());
-        return new XmlConnectionsSerializer(cryptographyProvider, nodeSerializer).Serialize(model);
+        IConnectionsFileCryptography fileCryptography = TestFileCryptography.ConfVersion29(rootNode.PasswordString);
+        var nodeSerializer = new XmlConnectionNodeSerializer(fileCryptography, new SaveFilter());
+        return new XmlConnectionsSerializer(fileCryptography, nodeSerializer).Serialize(model);
     }
 
     /// <summary>
@@ -275,10 +368,10 @@ public class MRemoteNGXmlImporterTests
 
         public IReadOnlyList<string> AskedFor => _askedFor;
 
-        public SecureString? Request(string fileName)
+        public string? Request(string fileName)
         {
             _askedFor.Add(fileName);
-            return _answer?.ConvertToSecureString();
+            return _answer;
         }
     }
 }

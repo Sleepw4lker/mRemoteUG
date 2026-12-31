@@ -19,6 +19,27 @@ public class MessageCollectorTests
         _messageCollector = new MessageCollector();
     }
 
+    /// <summary>The box gets the message and the reason; the heading is the box's alone.</summary>
+    [Test]
+    public void AnExceptionForAMessageBoxIsMarkedForItAndLoggedAsBefore()
+    {
+        var error = new InvalidOperationException("outer", new IOException("inner"));
+
+        _messageCollector.AddExceptionMessage("failed", error, MessageBoxKind.UserAction, "heading");
+        _messageCollector.AddExceptionMessage("failed", error, MessageBoxKind.None);
+        _messageCollector.AddExceptionMessage("failed", error);
+
+        IMessage[] messages = _messageCollector.Messages.ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(messages.Select(message => message.BoxKind),
+                        Is.EqualTo(new[] { MessageBoxKind.UserAction, MessageBoxKind.None, MessageBoxKind.None }));
+            Assert.That(messages[0].BoxHeading, Is.EqualTo("heading"));
+            Assert.That(messages[0].Text, Is.EqualTo(messages[2].Text));
+            Assert.That(messages[0].Exception, Is.SameAs(error));
+        });
+    }
+
     [Test]
     public void InitializesWithNoMessages()
     {
@@ -31,15 +52,6 @@ public class MessageCollectorTests
         IMessage message = Substitute.For<IMessage>();
         _messageCollector.AddMessage(message);
         Assert.That(_messageCollector.Messages, Does.Contain(message));
-    }
-
-    [Test]
-    public void ListCanBeCleared()
-    {
-        IMessage message = Substitute.For<IMessage>();
-        _messageCollector.AddMessage(message);
-        _messageCollector.ClearMessages();
-        Assert.That(_messageCollector.Messages, Is.Empty);
     }
 
     [Test]
@@ -95,8 +107,8 @@ public class MessageCollectorTests
     [Test]
     public void OlderMessagesAreDroppedOnceTheCapIsReached()
     {
-        // The list was never trimmed and ClearMessages has no production caller, so every
-        // message stayed reachable for the life of the process.
+        // The list used to be trimmed by nothing, so every message stayed reachable for the
+        // life of the process.
         const int cap = 5000;
         for (int i = 0; i < cap + 100; i++)
         {
@@ -119,24 +131,6 @@ public class MessageCollectorTests
         _messageCollector.AddMessage(newest);
 
         Assert.That(_messageCollector.Messages, Has.Member(newest));
-    }
-
-    [Test]
-    public void AMessageCanBeCollectedAgainOnceTheListIsCleared()
-    {
-        IMessage message = Substitute.For<IMessage>();
-        _messageCollector.AddMessage(message);
-        _messageCollector.ClearMessages();
-        int notificationCount = 0;
-        _messageCollector.CollectionChanged += (sender, args) => notificationCount++;
-
-        _messageCollector.AddMessage(message);
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(_messageCollector.Messages, Has.Member(message));
-            Assert.That(notificationCount, Is.EqualTo(1));
-        });
     }
 
     [Test]

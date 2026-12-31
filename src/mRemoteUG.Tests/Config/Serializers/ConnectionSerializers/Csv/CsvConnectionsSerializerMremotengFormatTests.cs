@@ -120,6 +120,37 @@ public class CsvConnectionsSerializerMremotengFormatTests
         Assert.That(lineWithFolder3, Does.Contain(serializationTarget.Password));
     }
 
+    /// <summary>
+    /// The export writes a connection's effective values, so that a row stays usable when its
+    /// folder is not exported with it (the test above). An inheriting child's gateway password
+    /// is exported exactly as its password is: the folder's value. #389 asked for the gateway
+    /// password to match the password here, and it already does.
+    /// </summary>
+    [Test]
+    public void AnInheritingChildsGatewayPasswordIsExportedLikeItsPassword()
+    {
+        ContainerInfo folder = BuildContainer();
+        folder.RDGatewayPassword = GatewayPassword;
+        var child = new ConnectionInfo { Name = ConnectionName, Password = "own", RDGatewayPassword = "own gw" };
+        child.Inheritance.TurnOffInheritanceCompletely();
+        child.Inheritance.Password = true;
+        child.Inheritance.RDGatewayPassword = true;
+        folder.AddChild(child);
+
+        string csv = new CsvConnectionsSerializerMremotengFormat(new SaveFilter()).Serialize(folder);
+
+        string[] lines = csv.Split(Environment.NewLine);
+        string[] header = SplitCsvLine(lines[0]);
+        string[] childRow = SplitCsvLine(lines.Single(line => RowOf(line, ConnectionName)));
+        Assert.Multiple(() =>
+        {
+            Assert.That(childRow[Array.IndexOf(header, "Password")], Is.EqualTo(folder.Password));
+            Assert.That(childRow[Array.IndexOf(header, "RDGatewayPassword")], Is.EqualTo(GatewayPassword));
+            Assert.That(childRow[Array.IndexOf(header, "InheritPassword")], Is.EqualTo(bool.TrueString));
+            Assert.That(childRow[Array.IndexOf(header, "InheritRDGatewayPassword")], Is.EqualTo(bool.TrueString));
+        });
+    }
+
     [Test]
     public void GatewayCredentialsStayOutOfTheCsvWhenTheSaveFilterExcludesCredentials()
     {
@@ -179,23 +210,23 @@ public class CsvConnectionsSerializerMremotengFormatTests
         AssertColumn(header, row, "InheritRDGatewayDomain", true, bool.FalseString);
     }
 
-    private const string HeaderStart = "Name;Id;Parent;NodeType;Description;Icon;Panel;";
+    private const string HeaderStart = "Name;Id;Parent;NodeType;Description;Icon;";
 
     private const string HeaderConnectionColumns =
         "Hostname;Protocol;PuttySession;Port;ConnectToConsole;UseCredSsp;RDPAuthenticationLevel;"
         + "LoadBalanceInfo;Colors;Resolution;AutomaticResize;DisplayWallpaper;DisplayThemes;"
         + "EnableFontSmoothing;EnableDesktopComposition;CacheBitmaps;RedirectDiskDrives;RedirectPorts;"
-        + "RedirectPrinters;RedirectSmartCards;RedirectClipboard;RedirectSound;RedirectKeys;MacAddress;"
+        + "RedirectPrinters;RedirectSmartCards;RedirectClipboard;RedirectSound;RedirectKeys;"
         + "UserField;RDGatewayUsageMethod;RDGatewayHostname;RDGatewayUseConnectionCredentials;";
 
     private const string HeaderInheritanceColumns =
         "InheritCacheBitmaps;InheritColors;InheritDescription;InheritDisplayThemes;"
         + "InheritDisplayWallpaper;InheritEnableFontSmoothing;InheritEnableDesktopComposition;"
-        + "InheritDomain;InheritIcon;InheritPanel;InheritPassword;InheritPort;InheritProtocol;"
+        + "InheritDomain;InheritIcon;InheritPassword;InheritPort;InheritProtocol;"
         + "InheritPuttySession;InheritRedirectDiskDrives;InheritRedirectKeys;InheritRedirectPorts;"
         + "InheritRedirectPrinters;InheritRedirectSmartCards;InheritRedirectClipboard;InheritRedirectSound;"
         + "InheritResolution;InheritAutomaticResize;InheritUseConsoleSession;InheritUseCredSsp;"
-        + "InheritUsername;InheritRDPAuthenticationLevel;InheritLoadBalanceInfo;InheritMacAddress;"
+        + "InheritUsername;InheritRDPAuthenticationLevel;InheritLoadBalanceInfo;"
         + "InheritUserField;InheritRDGatewayUsageMethod;InheritRDGatewayHostname;"
         + "InheritRDGatewayUseConnectionCredentials;InheritRDGatewayUsername;InheritRDGatewayPassword;"
         + "InheritRDGatewayDomain;InheritRDPAlertIdleTimeout;InheritRDPMinutesToIdleTimeout;"

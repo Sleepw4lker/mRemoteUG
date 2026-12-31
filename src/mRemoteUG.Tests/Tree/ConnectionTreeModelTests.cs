@@ -25,4 +25,48 @@ public class ConnectionTreeModelTests
         IEnumerable<ConnectionInfo> connectionList = ConnectionTreeModel.GetRecursiveChildList(root);
         Assert.That(connectionList, Is.EquivalentTo(new[] { folder1, folder2, con1 }));
     }
+
+    [TestCase("")]
+    [TestCase(null)]
+    public void RenamingToNothingKeepsTheOldName(string? newName)
+    {
+        var connection = new ConnectionInfo { Name = "old", Hostname = "host" };
+
+        WithHostnameLikeDisplayName(true, () => ConnectionTreeModel.RenameNode(connection, newName));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(connection.Name, Is.EqualTo("old"));
+            Assert.That(connection.Hostname, Is.EqualTo("host"));
+        });
+    }
+
+    [TestCase(true, "srv9")]
+    [TestCase(false, "host")]
+    public void RenamingCopiesTheNameToTheHostnameOnlyWhenTheSettingIsOn(bool setting, string expectedHostname)
+    {
+        var connection = new ConnectionInfo { Name = "old", Hostname = "host" };
+
+        WithHostnameLikeDisplayName(setting, () => ConnectionTreeModel.RenameNode(connection, "srv9"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(connection.Name, Is.EqualTo("srv9"));
+            Assert.That(connection.Hostname, Is.EqualTo(expectedHostname));
+        });
+    }
+
+    private static void WithHostnameLikeDisplayName(bool value, Action action)
+    {
+        bool original = Settings.Default.SetHostnameLikeDisplayName;
+        Settings.Default.SetHostnameLikeDisplayName = value;
+        try
+        {
+            action();
+        }
+        finally
+        {
+            Settings.Default.SetHostnameLikeDisplayName = original;
+        }
+    }
 }

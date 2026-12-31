@@ -1,9 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
-using mRemoteUG.App;
 using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol.RDP;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.UI.Window;
 
 using NUnit.Framework;
@@ -33,10 +33,10 @@ public class RdpAutoReconnectTests
     [SetUp]
     public void Setup()
     {
-        _window = new ConnectionWindow("auto-reconnect panel");
+        _window = new ConnectionWindow();
         _window.Show();
         var info = new ConnectionInfo { Name = "server3", Hostname = "127.0.0.4" };
-        TabPage tabPage = _window.AddConnectionTab(info)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(info)
             ?? throw new AssertionException("AddConnectionTab returned no tab page.");
         _protocol = new RdpSessionStandIn();
         _protocol.InterfaceControl = new InterfaceControl(tabPage, _protocol, info);
@@ -47,6 +47,8 @@ public class RdpAutoReconnectTests
     [TearDown]
     public void TearDown()
     {
+        // Closed first, as the window's FormClosing does in the application (#423).
+        ConnectionWindowSessions.CloseAll(_window);
         _window?.Dispose();
     }
 
@@ -96,8 +98,8 @@ public class RdpAutoReconnectTests
 
     private static string[] Logged(Action action)
     {
-        int before = Runtime.MessageCollector.Messages.Count();
+        using var recorder = new MessageRecorder();
         action();
-        return Runtime.MessageCollector.Messages.Skip(before).Select(m => m.Text).ToArray();
+        return recorder.Messages.Select(m => m.Text).ToArray();
     }
 }

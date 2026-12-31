@@ -1,6 +1,6 @@
 ---
 date: 2026-09-22
-status: accepted
+status: accepted, amended by ADR-0047, ADR-0061, ADR-0062, ADR-0066 and ADR-0067
 ---
 
 # Delete rather than keep
@@ -81,6 +81,6 @@ knowingly: this is a personal fork with a stated scope, and the upstream project
 available for anyone who needs the breadth. The mitigation is that everything above is one
 `git revert` away in a history that starts from upstream's last stable release.
 
-Not deleted, and worth saying so: the Panels concept ([ADR-0007](0007-static-layout-instead-of-dockpanelsuite.md)),
-connection inheritance, and the PuTTY-driven protocols
+Not deleted, and worth saying so: the Panels concept ([ADR-0007](0007-static-layout-instead-of-dockpanelsuite.md);
+removed since, by [ADR-0061](0061-one-session-area-instead-of-panels.md)), connection inheritance, and the PuTTY-driven protocols
 ([ADR-0002](0002-restore-the-putty-protocols.md)).

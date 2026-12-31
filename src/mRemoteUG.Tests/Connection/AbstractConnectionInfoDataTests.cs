@@ -57,15 +57,6 @@ public class AbstractConnectionInfoDataTests
     }
 
     [Test]
-    public void PanelNotifiesOnValueChange()
-    {
-        bool wasCalled = false;
-        _testAbstractConnectionInfoData.PropertyChanged += (sender, args) => wasCalled = true;
-        _testAbstractConnectionInfoData.Panel = "a";
-        Assert.That(wasCalled, Is.True);
-    }
-
-    [Test]
     public void HostnameNotifiesOnValueChange()
     {
         bool wasCalled = false;
@@ -351,15 +342,6 @@ public class AbstractConnectionInfoDataTests
         bool wasCalled = false;
         _testAbstractConnectionInfoData.PropertyChanged += (sender, args) => wasCalled = true;
         _testAbstractConnectionInfoData.RedirectClipboard = true;
-        Assert.That(wasCalled, Is.True);
-    }
-
-    [Test]
-    public void MacAddressNotifiesOnValueChange()
-    {
-        bool wasCalled = false;
-        _testAbstractConnectionInfoData.PropertyChanged += (sender, args) => wasCalled = true;
-        _testAbstractConnectionInfoData.MacAddress = "a";
         Assert.That(wasCalled, Is.True);
     }
 

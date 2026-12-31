@@ -69,3 +69,11 @@ window to build, scale and theme, and it still does not let anyone see the appli
 *History: written 2026-09-23; corrected 2026-10-07 - the try/catch's reason changed when ADR-0021
 installed a `ThreadException` handler, and two of the startup steps listed have since been
 removed by ADR-0014 and ADR-0024.*
+
+*The split stands. The way the window is revealed changed in
+[ADR-0046](0046-show-the-main-window-by-maximizing-it-last.md): no `Opacity`; the window state
+is applied last.*
+
+*The FIPS warning listed among the two dialogs no longer exists: it was removed on 2026-12-10,
+because the application now encrypts only with the Windows cryptography primitives. Only the
+connection-file-not-found dialog is left.*

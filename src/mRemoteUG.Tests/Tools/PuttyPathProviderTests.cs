@@ -62,16 +62,144 @@ public class PuttyPathProviderTests
     }
 
     [Test]
-    public void AnExistingConfiguredFileIsUsable()
+    public void AnExistingConfiguredPuttyIsUsable()
     {
-        mRemoteUG.Settings.Default.CustomPuttyPath = _existingFile;
+        string putty = PutPuttyInFreshDirectory("PuTTY", 0, 85);
+        mRemoteUG.Settings.Default.CustomPuttyPath = putty;
 
         Assert.Multiple(() =>
         {
             Assert.That(PuttyPathProvider.IsUsable, Is.True);
             Assert.That(PuttyPathProvider.GetUnusableReason(), Is.Null);
-            Assert.That(PuttyPathProvider.ResolvedPath, Is.EqualTo(_existingFile));
+            Assert.That(PuttyPathProvider.ResolvedPath, Is.EqualTo(putty));
         });
+    }
+
+    /// <summary>
+    /// The SSH password reaches PuTTY only through -pwfile (#291), so a build that cannot read one
+    /// is refused for every connection, before anything is started.
+    /// </summary>
+    [TestCase("PuTTY", 0, 76, "PuTTY 0.76.0.0", "PuTTY 0.77")]
+    [TestCase("PuTTYNG", 0, 77, "PuTTYNG 0.77.0.0", "PuTTYNG 0.78")]
+    [TestCase("PuTTYNG", 0, 76, "PuTTYNG 0.76.0.0", "PuTTYNG 0.78")]
+    public void AConfiguredPuttyTooOldIsRefusedNamingTheVersionFoundAndTheMinimum(
+        string internalName, int major, int minor, string found, string minimum)
+    {
+        string putty = PutPuttyInFreshDirectory(internalName, major, minor);
+        mRemoteUG.Settings.Default.CustomPuttyPath = putty;
+
+        string? reason = PuttyPathProvider.GetUnusableReason();
+
+        Assert.That(reason, Is.Not.Null);
+        Assert.That(reason, Does.Contain(putty));
+        Assert.That(reason, Does.Contain(found));
+        Assert.That(reason, Does.Contain(minimum + " or later"));
+        Assert.That(reason, Does.Contain("Update PuTTY"));
+    }
+
+    [TestCase("PuTTY", 0, 77)]
+    [TestCase("PuTTY", 0, 85)]
+    [TestCase("PuTTYNG", 0, 78)]
+    [TestCase("PuTTYNG", 0, 85)]
+    public void AConfiguredPuttyAtOrAboveTheMinimumIsUsable(string internalName, int major, int minor)
+    {
+        mRemoteUG.Settings.Default.CustomPuttyPath = PutPuttyInFreshDirectory(internalName, major, minor);
+
+        Assert.That(PuttyPathProvider.GetUnusableReason(), Is.Null);
+    }
+
+    /// <summary>
+    /// The check a connect makes reads the executable's version resource once and takes the
+    /// shim test, the build and its version from that one read (#386). It used to read it once
+    /// for the shim test, up to six times for the build and once more for the version.
+    /// </summary>
+    [TestCase("PuTTY", 0, 85, PuttyTypeDetector.PuttyType.Putty)]
+    [TestCase("PuTTY", 0, 76, PuttyTypeDetector.PuttyType.Putty)]
+    [TestCase("PuTTYNG", 0, 85, PuttyTypeDetector.PuttyType.PuttyNg)]
+    public void TheCheckReadsTheVersionResourceOnce(
+        string internalName, int major, int minor, PuttyTypeDetector.PuttyType type)
+    {
+        string putty = PutPuttyInFreshDirectory(internalName, major, minor);
+        mRemoteUG.Settings.Default.CustomPuttyPath = putty;
+        var reads = new List<string>();
+
+        PuttyPathProvider.PuttyCheck check = PuttyPathProvider.Check(path =>
+        {
+            reads.Add(path);
+            return FileVersionInfo.GetVersionInfo(path);
+        });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(reads, Is.EqualTo(new[] { putty }));
+            Assert.That(check.Path, Is.EqualTo(putty));
+            Assert.That(check.Type, Is.EqualTo(type));
+            Assert.That(check.UnusableReason, Is.EqualTo(PuttyPathProvider.GetUnusableReason()));
+        });
+    }
+
+    /// <summary>The Options page and the self-test ask for the build alone: one read as well.</summary>
+    [Test]
+    public void TheBuildAloneIsTakenFromOneRead()
+    {
+        string putty = PutPuttyInFreshDirectory("PuTTY", 0, 85);
+        int reads = 0;
+
+        PuttyTypeDetector.PuttyType type = PuttyTypeDetector.GetPuttyType(putty, path =>
+        {
+            reads++;
+            return FileVersionInfo.GetVersionInfo(path);
+        });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(type, Is.EqualTo(PuttyTypeDetector.PuttyType.Putty));
+            Assert.That(reads, Is.EqualTo(1));
+        });
+    }
+
+    /// <summary>An empty file carries no version resource: it is not recognised as PuTTY at all.</summary>
+    [Test]
+    public void AnExistingFileThatIsNotRecognisedAsPuttyIsRefused()
+    {
+        mRemoteUG.Settings.Default.CustomPuttyPath = _existingFile;
+
+        string? reason = PuttyPathProvider.GetUnusableReason();
+
+        Assert.That(reason, Is.Not.Null);
+        Assert.That(reason, Does.Contain(_existingFile));
+        Assert.That(reason, Does.Contain("not recognised as PuTTY"));
+        Assert.That(reason, Does.Contain("PuTTY 0.77 or later, or PuTTYNG 0.78 or later"));
+    }
+
+    [TestCase(PuttyTypeDetector.PuttyType.Putty, 0, 76, false)]
+    [TestCase(PuttyTypeDetector.PuttyType.Putty, 0, 77, true)]
+    [TestCase(PuttyTypeDetector.PuttyType.Putty, 0, 85, true)]
+    [TestCase(PuttyTypeDetector.PuttyType.Putty, 1, 0, true)]
+    [TestCase(PuttyTypeDetector.PuttyType.PuttyNg, 0, 77, false)]
+    [TestCase(PuttyTypeDetector.PuttyType.PuttyNg, 0, 78, true)]
+    [TestCase(PuttyTypeDetector.PuttyType.PuttyNg, 0, 85, true)]
+    [TestCase(PuttyTypeDetector.PuttyType.Kitty, 0, 85, false)]
+    [TestCase(PuttyTypeDetector.PuttyType.Xming, 0, 85, false)]
+    [TestCase(PuttyTypeDetector.PuttyType.Unknown, 0, 85, false)]
+    public void OnlyPuttyFrom077AndPuttyNgFrom078AreSupported(
+        PuttyTypeDetector.PuttyType type, int major, int minor, bool supported)
+    {
+        string? reason = PuttyPathProvider.GetUnsupportedBuildReason(@"C:\Tools\putty.exe", type,
+            new Version(major, minor, 0, 0));
+
+        Assert.That(reason, supported ? Is.Null : Is.Not.Null.And.Contain(@"C:\Tools\putty.exe"));
+    }
+
+    [TestCase(PuttyTypeDetector.PuttyType.Putty, "PuTTY with no readable version")]
+    [TestCase(PuttyTypeDetector.PuttyType.PuttyNg, "PuTTYNG with no readable version")]
+    [TestCase(PuttyTypeDetector.PuttyType.Kitty, "is KiTTY.")]
+    [TestCase(PuttyTypeDetector.PuttyType.Unknown, "is not recognised as PuTTY.")]
+    public void ABuildWhoseVersionCannotBeReadIsRefused(PuttyTypeDetector.PuttyType type, string says)
+    {
+        string? reason = PuttyPathProvider.GetUnsupportedBuildReason(@"C:\Tools\putty.exe", type, null);
+
+        Assert.That(reason, Does.Contain(says));
     }
 
     [Test]
@@ -219,7 +347,7 @@ public class PuttyPathProviderTests
         _puttyDirectory = Path.Combine(Path.GetTempPath(), "mRemoteUG.Tests_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_puttyDirectory);
         string putty = Path.Combine(_puttyDirectory, "putty.exe");
-        LauncherShimStub.Write(putty, "SSH, Telnet, Rlogin, and SUPDUP client");
+        LauncherShimStub.WritePutty(putty, "PuTTY", 0, 85);
         mRemoteUG.Settings.Default.CustomPuttyPath = putty;
 
         Assert.Multiple(() =>
@@ -233,6 +361,42 @@ public class PuttyPathProviderTests
     public void AFileWithoutAVersionResourceIsNotAShim()
     {
         Assert.That(PuttyPathProvider.IsLauncherShim(_existingFile), Is.False);
+    }
+
+    /// <summary>
+    /// Xming's PuTTY carries PuTTY's InternalName and says Xming only in its ProductVersion; a
+    /// stock PuTTY says nothing of the kind there.
+    /// </summary>
+    [TestCase("Xming PuTTY 0.85", PuttyTypeDetector.PuttyType.Xming)]
+    [TestCase("Release 0.85", PuttyTypeDetector.PuttyType.Putty)]
+    public void XmingIsToldApartByItsProductVersion(string productVersion, PuttyTypeDetector.PuttyType expected)
+    {
+        string putty = FreshPuttyPath();
+        LauncherShimStub.WritePutty(putty, "PuTTY", 0, 85, productVersion);
+
+        Assert.That(PuttyTypeDetector.GetPuttyType(putty), Is.EqualTo(expected));
+    }
+
+    /// <summary>A development snapshot carries no release number, which reads as unknown rather than as 0.0.</summary>
+    [Test]
+    public void AVersionOfAllZeroesIsUnknown()
+    {
+        string putty = FreshPuttyPath();
+        LauncherShimStub.WritePutty(putty, "PuTTY", 0, 0);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(PuttyTypeDetector.GetPuttyType(putty), Is.EqualTo(PuttyTypeDetector.PuttyType.Putty));
+            Assert.That(PuttyTypeDetector.GetPuttyVersion(putty), Is.Null);
+        });
+    }
+
+    [Test]
+    public void TheBuildOfAMissingFileIsUnknown()
+    {
+        string missing = FreshPuttyPath();
+
+        Assert.That(PuttyTypeDetector.GetPuttyType(missing), Is.EqualTo(PuttyTypeDetector.PuttyType.Unknown));
     }
 
     [Test]
@@ -257,18 +421,36 @@ public class PuttyPathProviderTests
     }
 
     /// <summary>
-    /// A PATH holding only a fresh directory with an empty putty.exe in it, so discovery has
-    /// exactly one place to find PuTTY outside the application's own directory.
+    /// A PATH holding only a fresh directory with a putty.exe that reads as PuTTY 0.85 in it, so
+    /// discovery has exactly one place to find PuTTY outside the application's own directory.
     /// </summary>
     private string PutPuttyOnPath()
+    {
+        string putty = PutPuttyInFreshDirectory("PuTTY", 0, 85);
+        Environment.SetEnvironmentVariable(PathVariable, _puttyDirectory);
+        PuttyPathProvider.InvalidateDiscoveryCache();
+        return putty;
+    }
+
+    /// <summary>A putty.exe in a fresh directory whose version resource names the build and version.</summary>
+    private string PutPuttyInFreshDirectory(string internalName, int major, int minor)
     {
         _puttyDirectory = Path.Combine(Path.GetTempPath(), "mRemoteUG.Tests_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_puttyDirectory);
         string putty = Path.Combine(_puttyDirectory, "putty.exe");
-        File.WriteAllBytes(putty, Array.Empty<byte>());
-        Environment.SetEnvironmentVariable(PathVariable, _puttyDirectory);
-        PuttyPathProvider.InvalidateDiscoveryCache();
+        LauncherShimStub.WritePutty(putty, internalName, major, minor);
+        // Guards the fixture itself, as for the shim: a stub that did not read back as the build
+        // and version asked for would make these tests pass or fail for the wrong reason.
+        Assert.That(PuttyTypeDetector.GetPuttyVersion(putty), Is.EqualTo(new Version(major, minor, 0, 0)));
         return putty;
+    }
+
+    /// <summary>The path of a putty.exe, not yet written, in a fresh directory removed by Teardown.</summary>
+    private string FreshPuttyPath()
+    {
+        _puttyDirectory = Path.Combine(Path.GetTempPath(), "mRemoteUG.Tests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_puttyDirectory);
+        return Path.Combine(_puttyDirectory, "putty.exe");
     }
 
     /// <summary>A putty.exe in a fresh directory that identifies itself as a Chocolatey shim.</summary>

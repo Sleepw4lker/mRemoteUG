@@ -38,10 +38,9 @@ mRemoteUG.exe [switches]
 | Switch | Alias | Effect |
 |---|---|---|
 | `/cons <file>` | `/c` | Open this connection file instead of the default one. |
-| `/reset` | | Do all three of `/resetpos`, `/resetpanels` and `/resettoolbar`. |
+| `/reset` | | Do both `/resetpos` and `/resetpanels`. |
 | `/resetpos` | `/rp` | Put the window in the middle of the primary screen's working area, 900 x 600, not maximised and not full screen. |
-| `/resetpanels` | `/rpnl` | Reset the panels. |
-| `/resettoolbar` | `/rtbr` | Reset the toolbar positions. |
+| `/resetpanels` | `/rpnl` | Put the splitter between the connection tree and the config grid back to its default position. |
 | `/noreconnect` | `/norc` | Do not reopen the connections that were open when mRemoteUG was last closed. |
 | `--verbose` | | Log debug messages for this run, without changing what is saved (see "Reporting a problem"). |
 

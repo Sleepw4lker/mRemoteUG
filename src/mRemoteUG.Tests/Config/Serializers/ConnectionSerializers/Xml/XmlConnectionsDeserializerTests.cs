@@ -25,6 +25,8 @@ namespace mRemoteUG.Tests.Config.Serializers.ConnectionSerializers.Xml;
 public class XmlConnectionsDeserializerTests
 {
     private const string EmptyFileHeading = "Connection file is empty";
+    private const string LegacyVersionHeading = "Connection file format no longer supported";
+    private const string IncompatibleVersionHeading = "Incompatible connection file format";
 
     private static readonly string[] s_keptArguments = { "kept" };
     private static readonly string[] s_conArguments = { "con" };
@@ -36,7 +38,7 @@ public class XmlConnectionsDeserializerTests
 
     public void Setup(string confCons, string password)
     {
-        _xmlConnectionsDeserializer = new XmlConnectionsDeserializer(() => password.ConvertToSecureString());
+        _xmlConnectionsDeserializer = new XmlConnectionsDeserializer(() => password);
         _connectionTreeModel = _xmlConnectionsDeserializer.DeserializeLoaded(confCons);
     }
 
@@ -172,6 +174,117 @@ public class XmlConnectionsDeserializerTests
         Assert.That(loaded.PleaseConnect, Is.EqualTo(connected));
     }
 
+    /// <summary>
+    /// A file from mRemoteNG, or saved by an earlier mRemoteUG build, still carries MacAddress and
+    /// InheritMacAddress. The property is gone, so both are ignored: the connection loads with
+    /// everything else intact, and nothing is reported.
+    /// </summary>
+    [Test]
+    public void AConnectionWithTheRemovedMacAddressAttributesLoadsAndIgnoresThem()
+    {
+        var folder = new ContainerInfo { Name = "folder" };
+        folder.AddChild(new ConnectionInfo { Name = "con", Hostname = "host.example", UserField = "kept" });
+        XmlDocument file = SerializedFile("Connections", folder);
+        XmlElement node = ConnectionNode(file, "con");
+        node.SetAttribute("MacAddress", "00-11-22-33-44-55");
+        node.SetAttribute("InheritMacAddress", "true");
+
+        using var recorder = new MessageRecorder();
+        ConnectionTreeModel model = new XmlConnectionsDeserializer().DeserializeLoaded(file.OuterXml);
+
+        ConnectionInfo loaded = LoadedConnection(model, "con");
+        Assert.Multiple(() =>
+        {
+            Assert.That(loaded.Hostname, Is.EqualTo("host.example"));
+            Assert.That(loaded.UserField, Is.EqualTo("kept"));
+            Assert.That(recorder.Matching(MessageClass.WarningMsg, "MacAddress"), Is.Empty);
+            Assert.That(recorder.Matching(MessageClass.ErrorMsg, "MacAddress"), Is.Empty);
+        });
+    }
+
+    /// <summary>
+    /// The fixture is an mRemoteNG 2.9 file with MacAddress on every node and InheritMacAddress
+    /// set on some. It loads, and saving what was loaded writes neither attribute back.
+    /// </summary>
+    [Test]
+    public void AFileWithMacAddressAttributesIsSavedWithoutThem()
+    {
+        Assert.That(Fixtures.confCons_v2_9, Does.Contain("MacAddress=").And.Contain("InheritMacAddress=\"true\""));
+        ConnectionTreeModel model = new XmlConnectionsDeserializer(() => "mR3m")
+            .DeserializeLoaded(Fixtures.confCons_v2_9);
+        var rootNode = (RootNodeInfo)model.RootNodes[0];
+        IConnectionsFileCryptography fileCryptography = TestFileCryptography.ConfVersion29(rootNode.PasswordString);
+        var nodeSerializer = new XmlConnectionNodeSerializer(fileCryptography, new SaveFilter());
+
+        string saved = new XmlConnectionsSerializer(fileCryptography, nodeSerializer).Serialize(model);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(rootNode.Children, Has.Count.EqualTo(3));
+            Assert.That(saved, Does.Contain("Name=\"Connection1.1\""));
+            Assert.That(saved, Does.Not.Contain("MacAddress"));
+        });
+    }
+
+    /// <summary>
+    /// The same for the Panel (ADR-0061): the fixture has Panel on every node. It loads without a
+    /// complaint, and saving what was loaded writes neither Panel nor InheritPanel.
+    /// </summary>
+    [Test]
+    public void AFileWithPanelAttributesLoadsQuietlyAndIsSavedWithoutThem()
+    {
+        Assert.That(Fixtures.confCons_v2_9, Does.Contain(" Panel=").And.Contain("InheritPanel="));
+        using var recorder = new MessageRecorder();
+        ConnectionTreeModel model = new XmlConnectionsDeserializer(() => "mR3m")
+            .DeserializeLoaded(Fixtures.confCons_v2_9);
+        var rootNode = (RootNodeInfo)model.RootNodes[0];
+        IConnectionsFileCryptography fileCryptography = TestFileCryptography.ConfVersion29(rootNode.PasswordString);
+        var nodeSerializer = new XmlConnectionNodeSerializer(fileCryptography, new SaveFilter());
+
+        string saved = new XmlConnectionsSerializer(fileCryptography, nodeSerializer).Serialize(model);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(rootNode.Children, Has.Count.EqualTo(3));
+            Assert.That(recorder.Messages.Where(m => m.Text.Contains("Panel", StringComparison.Ordinal)), Is.Empty);
+            Assert.That(saved, Does.Contain("Name=\"Connection1.1\""));
+            Assert.That(saved, Does.Not.Contain("Panel"));
+        });
+    }
+
+    /// <summary>
+    /// An import gives every connection and folder a new Id; a load keeps the file's. An
+    /// import is a copy of the file, so keeping its Ids gave duplicates in the tree.
+    /// </summary>
+    [TestCase(true)]
+    [TestCase(false)]
+    public void OnlyAnImportGivesEveryNodeANewId(bool import)
+    {
+        var folder = new ContainerInfo { Name = "folder" };
+        folder.AddChild(new ConnectionInfo { Name = "inside" });
+        XmlDocument file = SerializedFile("Connections", new ConnectionInfo { Name = "first" }, folder);
+        var inFile = file.SelectNodes("//Node")!.Cast<XmlElement>()
+                                  .Select(node => node.GetAttribute("Id")).ToList();
+
+        ConnectionTreeModel? model = new XmlConnectionsDeserializer().Deserialize(file.OuterXml, import);
+
+        var loaded = model!.RootNodes[0].GetRecursiveChildList().Select(node => node.ConstantID).ToList();
+        Assert.Multiple(() =>
+        {
+            Assert.That(inFile, Has.Count.EqualTo(3));
+            Assert.That(loaded, Has.Count.EqualTo(3));
+            if (import)
+            {
+                Assert.That(loaded, Has.None.AnyOf(inFile.ToArray<object>()));
+                Assert.That(loaded, Is.Unique);
+            }
+            else
+            {
+                Assert.That(loaded, Is.EqualTo(inFile));
+            }
+        });
+    }
+
     [Test]
     public void TheRootNodeNameIsRead()
     {
@@ -216,6 +329,7 @@ public class XmlConnectionsDeserializerTests
             IReadOnlyList<IMessage> warnings = recorder.Matching(MessageClass.WarningMsg, "dropped (VNC)");
             Assert.That(warnings.Select(warning => warning.Text).ToList(),
                         Has.Count.EqualTo(1).And.All.StartsWith("1 connection(s)"));
+            Assert.That(warnings.Select(warning => warning.BoxKind), Is.All.EqualTo(MessageBoxKind.Background));
         });
     }
 
@@ -278,28 +392,84 @@ public class XmlConnectionsDeserializerTests
         {
             Assert.That(afterFirstLoad, Is.EqualTo(1));
             Assert.That(reports, Has.Count.EqualTo(2));
-            Assert.That(reports.Select(report => report.OnlyLog), Is.All.True);
+            Assert.That(reports.Select(report => report.BoxKind == MessageBoxKind.None), Is.All.True);
         });
     }
 
     /// <summary>
-    /// A connection that fails to load is reported with the file it came from, not with an
-    /// empty name.
+    /// A connection whose password was encrypted with another file's key fails the whole load,
+    /// naming the connection and the file and saying the file was not changed.
     /// </summary>
+    /// <remarks>
+    /// It used to be kept with every setting read after the password reset to its default, and
+    /// the next save wrote it that way (issue #204). The node sits in a folder after a good
+    /// connection, so a load that skipped it, or kept the rest, would not throw.
+    /// </remarks>
     [Test]
-    public void AConnectionThatFailsToParseIsReportedWithTheConnectionFilePath()
+    public void AConnectionWhosePasswordWasEncryptedWithAnotherKeyFailsTheLoad()
     {
         const string path = @"C:\Users\someone\confCons.xml";
-        XmlDocument file = SerializedFile("Connections", new ConnectionInfo { Name = "broken" });
-        ConnectionNode(file, "broken").SetAttribute("Password", "not an encrypted value");
+        var folder = new ContainerInfo { Name = "folder" };
+        folder.AddChild(new ConnectionInfo { Name = "broken" });
+        XmlDocument file = SerializedFile("Connections", new ConnectionInfo { Name = "good" }, folder);
+        string otherFilesPassword = new AeadCryptographyProvider().Encrypt(
+            "secret", "another file's password");
+        ConnectionNode(file, "broken").SetAttribute("Password", otherFilesPassword);
         var deserializer = new XmlConnectionsDeserializer(connectionFileName: path);
 
         using var recorder = new MessageRecorder();
-        deserializer.Deserialize(file.OuterXml);
+        InvalidDataException? thrown = Assert.Throws<InvalidDataException>(
+            () => deserializer.Deserialize(file.OuterXml));
 
-        IReadOnlyList<IMessage> failures = recorder.Matching(MessageClass.ErrorMsg, "\"broken\"");
-        Assert.That(failures.Select(message => message.Text),
-                    Has.Exactly(1).Contains($"from \"{path}\""));
+        Assert.Multiple(() =>
+        {
+            Assert.That(thrown?.Message, Does.Contain("\"broken\""));
+            Assert.That(thrown?.Message, Does.Contain(path));
+            Assert.That(thrown?.Message, Does.Contain("was not changed"));
+            Assert.That(thrown?.InnerException, Is.InstanceOf<EncryptionException>());
+            Assert.That(recorder.Matching(MessageClass.ErrorMsg, Language.strLoadFromXmlFailed)
+                                .Select(message => message.Exception),
+                        Has.One.SameAs(thrown));
+        });
+    }
+
+    /// <summary>An RD Gateway password that is not base64 at all fails the load the same way.</summary>
+    [Test]
+    public void AConnectionWhoseGatewayPasswordIsNotBase64FailsTheLoad()
+    {
+        XmlDocument file = SerializedFile("Connections",
+                                          new ConnectionInfo { Name = "good" },
+                                          new ConnectionInfo { Name = "broken" });
+        ConnectionNode(file, "broken").SetAttribute("RDGatewayPassword", "not base64 !!");
+
+        InvalidDataException? thrown = Assert.Throws<InvalidDataException>(
+            () => new XmlConnectionsDeserializer().Deserialize(file.OuterXml));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(thrown?.Message, Does.Contain("\"broken\""));
+            Assert.That(thrown?.InnerException, Is.Not.Null);
+        });
+    }
+
+    /// <summary>
+    /// A node without a name is named by its position: the second element under the folder.
+    /// </summary>
+    [Test]
+    public void AnUnreadableConnectionWithoutANameIsNamedByItsPosition()
+    {
+        var folder = new ContainerInfo { Name = "folder" };
+        folder.AddChild(new ConnectionInfo { Name = "good" });
+        folder.AddChild(new ConnectionInfo { Name = "broken" });
+        XmlDocument file = SerializedFile("Connections", folder);
+        XmlElement broken = ConnectionNode(file, "broken");
+        broken.SetAttribute("Password", "not base64 !!");
+        broken.RemoveAttribute("Name");
+
+        InvalidDataException? thrown = Assert.Throws<InvalidDataException>(
+            () => new XmlConnectionsDeserializer().Deserialize(file.OuterXml));
+
+        Assert.That(thrown?.Message, Does.Contain("number 2 in \"folder\""));
     }
 
     /// <summary>
@@ -445,30 +615,100 @@ public class XmlConnectionsDeserializerTests
     /// <summary>
     /// A file at a version this build cannot read is refused with one dialog naming why, and
     /// the load fails rather than reading it as if it were 2.9. 2.8 is the old 128-bit nonce;
-    /// a file without a version is read as version 0. The dialog's details and the exception
-    /// name the file and its version.
+    /// a file without a version is an old one. The dialog's details and the exception name
+    /// the file and its version as the file writes it.
     /// </summary>
-    [TestCase("2.8", 2.8, "Connection file format no longer supported")]
-    [TestCase("3.0", 3.0, "Incompatible connection file format")]
-    [TestCase(null, 0.0, "Connection file format no longer supported")]
-    public void AFileAtAnUnsupportedVersionIsRefused(string? confVersion, double readAs, string expectedHeading)
+    /// <remarks>
+    /// ConfVersion is X.Y (ADR-0051). "3.0.0" used to throw a FormatException with no dialog,
+    /// and "2.10" was read as 2.1 and refused as an old file; both are versions this build
+    /// does not know, so they get the same dialog as 3.1.
+    /// </remarks>
+    [TestCase("2.8", "2.8", LegacyVersionHeading)]
+    [TestCase("3.1", "3.1", IncompatibleVersionHeading)]
+    [TestCase("3.0.0", "3.0.0", IncompatibleVersionHeading)]
+    [TestCase("2.10", "2.10", IncompatibleVersionHeading)]
+    [TestCase("2.9.0", "2.9.0", IncompatibleVersionHeading)]
+    [TestCase("three", "three", IncompatibleVersionHeading)]
+    [TestCase(null, "none", LegacyVersionHeading)]
+    public void AFileAtAnUnsupportedVersionIsRefused(string? confVersion, string shownAs, string expectedHeading)
     {
         const string path = @"C:\Users\someone\confCons.xml";
         XmlDocument file = FileWithConfVersion(confVersion);
-        string version = readAs.ToString(CultureInfo.CurrentCulture);
 
         List<(string Heading, string Explanation, string Details)> refusals = RecordingRefusals(() =>
         {
             var deserializer = new XmlConnectionsDeserializer(connectionFileName: path);
             Assert.That(() => deserializer.Deserialize(file.OuterXml),
-                        Throws.TypeOf<InvalidDataException>().With.Message.Contains(version));
+                        Throws.TypeOf<InvalidDataException>().With.Message.Contains(shownAs));
         });
 
         Assert.Multiple(() =>
         {
             Assert.That(refusals.Select(refusal => refusal.Heading), Is.EqualTo(new[] { expectedHeading }));
             Assert.That(refusals.Select(refusal => refusal.Details),
-                        Has.All.Contains(path).And.All.Contains(version));
+                        Has.All.Contains(path).And.All.Contains(shownAs));
+        });
+    }
+
+    /// <summary>
+    /// A 3.0 file names the key slots that open it. One with none is refused as damaged
+    /// before anything in it is decrypted: no password prompt that could never succeed, and
+    /// no falling back to 2.9's trial decryption with the old default password.
+    /// </summary>
+    [Test]
+    public void AConfVersion30FileWithoutAKeySlotIsRefusedWithoutAPrompt()
+    {
+        const string path = @"C:\Users\someone\confCons.xml";
+        XmlDocument file = FileWithConfVersion("3.0");
+        int prompts = 0;
+        var deserializer = new XmlConnectionsDeserializer(() =>
+        {
+            prompts++;
+            return null;
+        }, path);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(() => deserializer.Deserialize(file.OuterXml),
+                        Throws.TypeOf<InvalidDataException>().With.Message.Contains("key slot"));
+            Assert.That(prompts, Is.Zero);
+        });
+    }
+
+    /// <summary>
+    /// An engine or mode name this build does not know is refused by name, never read as AES
+    /// or GCM. It used to fall back to AES+GCM, the zero values of the enums, so a file from a
+    /// later format that names another cipher was decrypted as AES and presented as a wrong
+    /// password. A number is not a name: Enum.TryParse read "1" as Twofish.
+    /// </summary>
+    [TestCase("ChaCha20", "GCM", "EncryptionEngine", "ChaCha20")]
+    [TestCase("AES", "OCB", "BlockCipherMode", "OCB")]
+    [TestCase("1", "GCM", "EncryptionEngine", "1")]
+    [TestCase("AES", "7", "BlockCipherMode", "7")]
+    [TestCase("AES, Twofish", "GCM", "EncryptionEngine", "AES, Twofish")]
+    [TestCase("", "GCM", "EncryptionEngine", "")]
+    public void AnUnknownEncryptionNameIsRefusedByName(
+        string engine, string mode, string expectedAttribute, string expectedName)
+    {
+        XmlDocument file = SerializedFile("Connections", new ConnectionInfo { Name = "con" });
+        file.DocumentElement!.SetAttribute("EncryptionEngine", engine);
+        file.DocumentElement.SetAttribute("BlockCipherMode", mode);
+        int prompts = 0;
+        var deserializer = new XmlConnectionsDeserializer(() =>
+        {
+            prompts++;
+            return null;
+        });
+
+        UnknownEncryptionNameException? refused = Assert.Throws<UnknownEncryptionNameException>(
+            () => deserializer.Deserialize(file.OuterXml));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(refused?.AttributeName, Is.EqualTo(expectedAttribute));
+            Assert.That(refused?.DeclaredName, Is.EqualTo(expectedName));
+            Assert.That(refused?.Message, Does.Contain(expectedAttribute).And.Contain($"'{expectedName}'"));
+            Assert.That(prompts, Is.Zero);
         });
     }
 
@@ -664,7 +904,7 @@ public class XmlConnectionsDeserializerTests
     {
         XmlDocument file = FixtureWithKdfIterations(Fixtures.confCons_v2_9, null);
 
-        var deserializer = new XmlConnectionsDeserializer(() => "mR3m".ConvertToSecureString());
+        var deserializer = new XmlConnectionsDeserializer(() => "mR3m");
         ConnectionTreeModel model = deserializer.DeserializeLoaded(file.OuterXml);
 
         Assert.That(model.RootNodes[0].Children.Count, Is.EqualTo(3));
@@ -676,7 +916,7 @@ public class XmlConnectionsDeserializerTests
     {
         XmlDocument file = FixtureWithKdfIterations(Fixtures.confCons_v2_9, declared);
 
-        var deserializer = new XmlConnectionsDeserializer(() => "mR3m".ConvertToSecureString());
+        var deserializer = new XmlConnectionsDeserializer(() => "mR3m");
         ConnectionTreeModel model = deserializer.DeserializeLoaded(file.OuterXml);
 
         Assert.That(model.RootNodes[0].Children.Count, Is.EqualTo(3));
@@ -695,7 +935,7 @@ public class XmlConnectionsDeserializerTests
     {
         XmlDocument file = FixtureWithKdfIterations(Fixtures.confCons_v2_9, declared);
         using var recorder = new MessageRecorder();
-        var deserializer = new XmlConnectionsDeserializer(() => "mR3m".ConvertToSecureString());
+        var deserializer = new XmlConnectionsDeserializer(() => "mR3m");
 
         Exception? thrown = Assert.Catch(() => deserializer.Deserialize(file.OuterXml));
 
@@ -741,12 +981,11 @@ public class XmlConnectionsDeserializerTests
 
         var model = new ConnectionTreeModel();
         model.AddRootNode(rootNode);
-        ICryptographyProvider cryptographyProvider = new AeadCryptographyProvider();
-        var nodeSerializer = new XmlConnectionNodeSerializer(
-            cryptographyProvider, rootNode.PasswordString.ConvertToSecureString(), new SaveFilter());
+        IConnectionsFileCryptography fileCryptography = TestFileCryptography.ConfVersion29(rootNode.PasswordString);
+        var nodeSerializer = new XmlConnectionNodeSerializer(fileCryptography, new SaveFilter());
 
         var file = new XmlDocument();
-        file.LoadXml(new XmlConnectionsSerializer(cryptographyProvider, nodeSerializer).Serialize(model));
+        file.LoadXml(new XmlConnectionsSerializer(fileCryptography, nodeSerializer).Serialize(model));
         return file;
     }
 

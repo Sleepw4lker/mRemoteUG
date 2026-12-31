@@ -31,7 +31,7 @@ public class DefaultConnectionInheritance : ConnectionInfoInheritance
             if (propertyFromSettings == null)
             {
                 Runtime.MessageCollector.AddMessage(Messages.MessageClass.ErrorMsg,
-                    $"DefaultConInherit-LoadFrom: Could not load {property.Name}", true);
+                    $"DefaultConInherit-LoadFrom: Could not load {property.Name}");
                 continue;
             }
             object? valueFromSettings = propertyFromSettings.GetValue(sourceInstance, null);
@@ -54,7 +54,7 @@ public class DefaultConnectionInheritance : ConnectionInfoInheritance
             if (propertyFromSettings == null)
             {
                 Runtime.MessageCollector?.AddMessage(Messages.MessageClass.ErrorMsg,
-                    $"DefaultConInherit-SaveTo: Could not load {property.Name}", true);
+                    $"DefaultConInherit-SaveTo: Could not load {property.Name}");
                 continue;
             }
             propertyFromSettings.SetValue(destinationInstance, localValue, null);

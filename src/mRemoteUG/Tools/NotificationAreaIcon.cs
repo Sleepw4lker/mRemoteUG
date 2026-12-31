@@ -1,7 +1,7 @@
 using mRemoteUG.App;
 using mRemoteUG.Connection;
 using mRemoteUG.Container;
-using mRemoteUG.Tree;
+using mRemoteUG.UI;
 using mRemoteUG.UI.Forms;
 
 
@@ -28,13 +28,7 @@ public class NotificationAreaIcon : IDisposable
                 Image = Resources.Root
             };
 
-            var cMenSep1 = new ToolStripSeparator();
-
-            var cMenExit = new ToolStripMenuItem { Text = Language.strMenuExit };
-            cMenExit.Click += CMenExit_Click;
-
-            _cMen = new ContextMenuStrip();
-            _cMen.Items.AddRange(new ToolStripItem[] { _cMenCons, cMenSep1, cMenExit });
+            _cMen = CreateMenu(_cMenCons, CMenExit_Click);
 
             _nI = new NotifyIcon
             {
@@ -56,6 +50,23 @@ public class NotificationAreaIcon : IDisposable
         {
             Runtime.MessageCollector.AddExceptionMessage("Creating new SysTrayIcon failed", ex);
         }
+    }
+
+    /// <summary>
+    /// The icon's right-click menu: <paramref name="connections"/>, filled with the connection
+    /// tree each time the icon is right-clicked, then Exit. <paramref name="connections"/> does
+    /// not open while it holds nothing.
+    /// </summary>
+    internal static ContextMenuStrip CreateMenu(ToolStripMenuItem connections, EventHandler exit)
+    {
+        var exitItem = new ToolStripMenuItem { Text = Language.strMenuExit };
+        exitItem.Click += exit;
+
+        var menu = new ContextMenuStrip();
+        menu.Items.AddRange(new ToolStripItem[] { connections, new ToolStripSeparator(), exitItem });
+        ToolStripItems.CancelOpeningWhenEmpty(connections.DropDown);
+        ToolStripItems.HideRedundantSeparatorsOnOpening(menu);
+        return menu;
     }
 
     public void Dispose()
@@ -87,23 +98,11 @@ public class NotificationAreaIcon : IDisposable
             return;
         }
 
-        _cMenCons.DropDownItems.Clear();
-        ConnectionTreeModel? connectionTreeModel = Runtime.ConnectionsService.ConnectionTreeModel;
-        if (connectionTreeModel == null)
-        {
-            return;
-        }
-
         var menuItemsConverter = new ConnectionsTreeToMenuItemsConverter
         {
             MouseUpEventHandler = ConMenItem_MouseUp
         };
-
-        // ReSharper disable once CoVariantArrayConversion
-        ToolStripItem[] rootMenuItems = menuItemsConverter
-            .CreateToolStripDropDownItems(connectionTreeModel)
-            .ToArray();
-        _cMenCons.DropDownItems.AddRange(rootMenuItems);
+        menuItemsConverter.Refill(_cMenCons.DropDownItems, Runtime.ConnectionsService.ConnectionTreeModel);
     }
 
     private static void NI_MouseDoubleClick(object? sender, MouseEventArgs e)

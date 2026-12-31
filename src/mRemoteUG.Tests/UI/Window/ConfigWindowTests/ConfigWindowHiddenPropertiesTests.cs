@@ -41,13 +41,14 @@ internal sealed class ConfigWindowHiddenPropertiesTests
     private static readonly string[] s_folderHidesOnRdp = { "PuttySession", "Hostname" };
 
     /// <summary>What the default connection hides on top of its protocol's list.</summary>
-    private static readonly string[] s_defaultConnectionHides = { "Hostname", "Name" };
+    private static readonly string[] s_defaultConnectionHides =
+        { "Hostname", "Name", "Password", "RDGatewayPassword" };
 
     /// <summary>A root shows its name and its password protection, and nothing of a connection.</summary>
     private static readonly string[] s_rootHides = s_rdpOnly
         .Concat(new[]
         {
-            "Icon", "Panel", "Hostname", "Username", "Protocol", "Port", "PuttySession", "MacAddress",
+            "Icon", "Hostname", "Username", "Protocol", "Port", "PuttySession",
             "UserField", "Description",
         })
         .ToArray();

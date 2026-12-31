@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 
 using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.Tools;
 using mRemoteUG.UI.Window;
 
@@ -52,7 +53,7 @@ public class ProtocolBaseTeardownReleaseTests
     public void Setup()
     {
         DeferredControlDisposal.ResetForTests();
-        _window = new ConnectionWindow("teardown panel");
+        _window = new ConnectionWindow();
         _window.Show();
     }
 
@@ -70,7 +71,7 @@ public class ProtocolBaseTeardownReleaseTests
         Control control = protocol.HostedControl ?? throw new AssertionException("The protocol hosts no control.");
 
         protocol.Close();
-        Pump();
+        MessagePump.UntilIdle();
 
         Assume.That(control.IsDisposed, Is.True, "The control was parked, not disposed.");
         Assert.Multiple(() =>
@@ -92,7 +93,7 @@ public class ProtocolBaseTeardownReleaseTests
         QuietProtocol protocol = HostAProtocol();
 
         protocol.Close();
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.That(protocol.LabelForTests, Does.Contain("server1"),
                     "The session label was lost with the InterfaceControl, so every log line "
@@ -121,7 +122,7 @@ public class ProtocolBaseTeardownReleaseTests
         });
 
         protocol.Close();
-        Pump();
+        MessagePump.UntilIdle();
     }
 
     [Test]
@@ -136,7 +137,7 @@ public class ProtocolBaseTeardownReleaseTests
         protocol.Replace(group);
 
         protocol.Close();
-        Pump();
+        MessagePump.UntilIdle();
 
         Assert.Multiple(() =>
         {
@@ -150,21 +151,12 @@ public class ProtocolBaseTeardownReleaseTests
     private QuietProtocol HostAProtocol()
     {
         var connectionInfo = new ConnectionInfo { Name = "server1" };
-        TabPage tabPage = _window.AddConnectionTab(connectionInfo)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(connectionInfo)
             ?? throw new AssertionException("AddConnectionTab returned no tab page.");
 
         var protocol = new QuietProtocol();
         protocol.InterfaceControl = new InterfaceControl(tabPage, protocol, connectionInfo);
         Assert.That(protocol.Initialize(), Is.True, "ProtocolBase.Initialize() failed.");
         return protocol;
-    }
-
-    private static void Pump()
-    {
-        for (int i = 0; i < 40; i++)
-        {
-            Application.DoEvents();
-            Thread.Sleep(5);
-        }
     }
 }

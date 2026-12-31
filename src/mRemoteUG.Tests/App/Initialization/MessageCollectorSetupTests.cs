@@ -15,7 +15,7 @@ using Message = mRemoteUG.Messages.Message;
 namespace mRemoteUG.Tests.App.Initialization;
 
 /// <summary>
-/// How the writers are assembled decides whether the Options -> Notifications settings are
+/// How the writers are assembled decides whether the Options -> Logging settings are
 /// honoured, so the assembly itself is worth pinning down.
 /// </summary>
 [TestFixture]
@@ -31,6 +31,17 @@ public class MessageCollectorSetupTests
         Assert.That(writers.Any(w => ReferenceEquals(w, FilteredLogWriter.Instance)), Is.True,
                     "The collector must write to the same filtered log sink as everything else, " +
                     "or the log filter could be chosen in two places and drift apart.");
+    }
+
+    /// <summary>Without it no message would be shown in a box, and each would only be logged.</summary>
+    [Test]
+    public void TheMessageBoxWriterIsAmongTheWritersACollectorFeeds()
+    {
+        var writers = new List<IMessageWriter>();
+
+        MessageCollectorSetup.SetupMessageCollector(new MessageCollector(), writers);
+
+        Assert.That(writers.OfType<MessageBoxWriter>().Count(), Is.EqualTo(1));
     }
 
 #if DEBUG

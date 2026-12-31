@@ -11,6 +11,7 @@ namespace mRemoteUG.Tests.Tools;
 public class CoalescingDispatcherTests
 {
     private static readonly TimeSpan s_timeout = TimeSpan.FromSeconds(10);
+    private static readonly string[] s_bothBooms = ["boom 1", "boom 2"];
 
     /// <summary>
     /// Stands in for the WinForms context: queues callbacks and runs them on one dedicated
@@ -62,6 +63,19 @@ public class CoalescingDispatcherTests
                 // A wedged pump would hide the real assertion failure behind a timeout.
                 try { work(); } catch { }
             }
+        }
+
+        /// <summary>
+        /// Returns once everything posted before this call has run. The queue is first in, first
+        /// out on one thread, so a marker posted now runs only after them. This is a
+        /// synchronisation point, not a timing guess: the bounded wait only stops a wedged pump
+        /// hanging the test run.
+        /// </summary>
+        public void Drain()
+        {
+            using var drained = new ManualResetEventSlim(false);
+            Post(_ => drained.Set(), null);
+            Assert.That(drained.Wait(s_timeout), Is.True, "The context's thread never reached the marker.");
         }
 
         public void Dispose()
@@ -121,35 +135,50 @@ public class CoalescingDispatcherTests
             Interlocked.Decrement(ref concurrent);
         }, context);
 
+        // Every Request has returned, so every post it made is queued; draining waits them out.
         Parallel.Invoke(Enumerable.Repeat<Action>(() => dispatcher.Request(), 50).ToArray());
-        WaitFor(() => Volatile.Read(ref runs) >= 1 && Volatile.Read(ref concurrent) == 0);
+        context.Drain();
 
-        Assert.That(Volatile.Read(ref maxConcurrent), Is.EqualTo(1));
+        Assert.Multiple(() =>
+        {
+            Assert.That(Volatile.Read(ref runs), Is.GreaterThanOrEqualTo(1));
+            Assert.That(Volatile.Read(ref concurrent), Is.Zero);
+            Assert.That(Volatile.Read(ref maxConcurrent), Is.EqualTo(1));
+        });
     }
 
     [Test]
-    public void CollapsesABurstOfRequestsIntoFarFewerRuns()
+    public void CollapsesABurstOfRequestsIntoOneFurtherRun()
     {
+        // 50 notifications must not mean 50 registry reads and 50 tree rebuilds. Holding the
+        // first run open makes the count exact rather than timing dependent: every later
+        // request arrives while a run is outstanding.
         using var context = new PumpContext();
+        using var firstRunStarted = new ManualResetEventSlim(false);
+        using var releaseFirstRun = new ManualResetEventSlim(false);
         int runs = 0;
         var dispatcher = new CoalescingDispatcher(() =>
         {
-            Interlocked.Increment(ref runs);
-            Thread.Sleep(20);
+            if (Interlocked.Increment(ref runs) == 1)
+            {
+                firstRunStarted.Set();
+                releaseFirstRun.Wait(s_timeout);
+            }
         }, context);
 
-        for (int i = 0; i < 50; i++)
+        dispatcher.Request();
+        Assert.That(firstRunStarted.Wait(s_timeout), Is.True, "The first run never started.");
+
+        for (int i = 0; i < 49; i++)
         {
             dispatcher.Request();
         }
 
-        WaitFor(() => Volatile.Read(ref runs) >= 1);
-        Thread.Sleep(300);
+        releaseFirstRun.Set();
+        context.Drain();
 
-        // The exact count is timing dependent; the point is that 50 notifications must not
-        // mean 50 registry reads and 50 tree rebuilds.
-        Assert.That(Volatile.Read(ref runs), Is.LessThan(10),
-                    "A burst of requests should collapse, not queue one run each.");
+        Assert.That(Volatile.Read(ref runs), Is.EqualTo(2),
+                    "A burst arriving during a run should collapse into exactly one further run.");
     }
 
     [Test]
@@ -175,15 +204,17 @@ public class CoalescingDispatcherTests
         // Arrives while the first run holds the context's thread. It must not be dropped.
         dispatcher.Request();
         releaseFirstRun.Set();
+        context.Drain();
 
-        WaitFor(() => Volatile.Read(ref runs) >= 2);
+        Assert.That(Volatile.Read(ref runs), Is.EqualTo(2));
     }
 
     [Test]
     public void KeepsWorkingAfterTheActionThrows()
     {
         // A throwing refresh must not leave the dispatcher believing a run is still
-        // outstanding, which would silently stop every later refresh.
+        // outstanding, which would silently stop every later refresh. Draining before the
+        // second request keeps it out of the throwing run, which the next test covers.
         using var context = new PumpContext();
         int runs = 0;
         var dispatcher = new CoalescingDispatcher(() =>
@@ -195,10 +226,146 @@ public class CoalescingDispatcherTests
         }, context);
 
         dispatcher.Request();
-        WaitFor(() => Volatile.Read(ref runs) >= 1);
+        context.Drain();
+        Assert.That(Volatile.Read(ref runs), Is.EqualTo(1));
 
         dispatcher.Request();
-        WaitFor(() => Volatile.Read(ref runs) >= 2);
+        context.Drain();
+        Assert.That(Volatile.Read(ref runs), Is.EqualTo(2));
+    }
+
+    /// <summary>
+    /// A request that arrives between a run starting and its exception reaching the dispatcher
+    /// is folded into that run, so the run owes it a further run, as a run that succeeds does.
+    /// The action waits on the test before throwing, which puts the request inside the window
+    /// every time rather than some of the time.
+    /// </summary>
+    [Test]
+    public void RunsAgainOnTheContextForARequestMadeWhileAThrowingRunUnwinds()
+    {
+        using var context = new PumpContext();
+        using var firstRunStarted = new ManualResetEventSlim(false);
+        using var releaseFirstRun = new ManualResetEventSlim(false);
+        int runs = 0;
+        var dispatcher = new CoalescingDispatcher(() =>
+        {
+            if (Interlocked.Increment(ref runs) == 1)
+            {
+                firstRunStarted.Set();
+                releaseFirstRun.Wait(s_timeout);
+                throw new InvalidOperationException("boom");
+            }
+        }, context);
+
+        dispatcher.Request();
+        Assert.That(firstRunStarted.Wait(s_timeout), Is.True, "The first run never started.");
+
+        dispatcher.Request();
+        releaseFirstRun.Set();
+        context.Drain();
+
+        Assert.That(Volatile.Read(ref runs), Is.EqualTo(2),
+                    "A request made while a throwing run was outstanding was dropped.");
+    }
+
+    /// <summary>
+    /// The same window without a context: the run is inline on the first requester's thread,
+    /// and the second requester returns at once. No wait in this test bounds the outcome.
+    /// </summary>
+    [Test]
+    public void RunsAgainInlineForARequestMadeWhileAThrowingRunUnwinds()
+    {
+        using var firstRunStarted = new ManualResetEventSlim(false);
+        using var releaseFirstRun = new ManualResetEventSlim(false);
+        int runs = 0;
+        var dispatcher = new CoalescingDispatcher(() =>
+        {
+            if (Interlocked.Increment(ref runs) == 1)
+            {
+                firstRunStarted.Set();
+                releaseFirstRun.Wait(s_timeout);
+                throw new InvalidOperationException("boom");
+            }
+        }, null);
+
+        Exception? surfaced = null;
+        var firstRequester = new Thread(() =>
+        {
+            try
+            {
+                dispatcher.Request();
+            }
+            catch (Exception ex)
+            {
+                surfaced = ex;
+            }
+        });
+        firstRequester.Start();
+        Assert.That(firstRunStarted.Wait(s_timeout), Is.True, "The first run never started.");
+
+        // A run is outstanding, so this only marks the dispatcher to run again and returns.
+        dispatcher.Request();
+        Assert.That(Volatile.Read(ref runs), Is.EqualTo(1), "The second request ran instead of folding.");
+
+        releaseFirstRun.Set();
+        Assert.That(firstRequester.Join(s_timeout), Is.True, "The first requester never returned.");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Volatile.Read(ref runs), Is.EqualTo(2),
+                        "A request made while a throwing run was outstanding was dropped.");
+            Assert.That(surfaced, Is.InstanceOf<InvalidOperationException>(),
+                        "The run's exception must still reach the caller.");
+        });
+    }
+
+    /// <summary>
+    /// When the further run throws as well, neither exception is swallowed.
+    /// </summary>
+    [Test]
+    public void ThrowingRunsBothSurfaceWhenTheFurtherRunThrowsToo()
+    {
+        using var firstRunStarted = new ManualResetEventSlim(false);
+        using var releaseFirstRun = new ManualResetEventSlim(false);
+        int runs = 0;
+        var dispatcher = new CoalescingDispatcher(() =>
+        {
+            int run = Interlocked.Increment(ref runs);
+            if (run == 1)
+            {
+                firstRunStarted.Set();
+                releaseFirstRun.Wait(s_timeout);
+            }
+
+            throw new InvalidOperationException($"boom {run}");
+        }, null);
+
+        Exception? surfaced = null;
+        var firstRequester = new Thread(() =>
+        {
+            try
+            {
+                dispatcher.Request();
+            }
+            catch (Exception ex)
+            {
+                surfaced = ex;
+            }
+        });
+        firstRequester.Start();
+        Assert.That(firstRunStarted.Wait(s_timeout), Is.True, "The first run never started.");
+
+        dispatcher.Request();
+        releaseFirstRun.Set();
+        Assert.That(firstRequester.Join(s_timeout), Is.True, "The first requester never returned.");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Volatile.Read(ref runs), Is.EqualTo(2));
+            Assert.That(surfaced, Is.InstanceOf<AggregateException>());
+            Assert.That(((AggregateException?)surfaced)?.InnerExceptions.Select(e => e.Message),
+                        Is.EqualTo(s_bothBooms));
+        });
     }
 
     [Test]
@@ -210,7 +377,7 @@ public class CoalescingDispatcherTests
 
         dispatcher.Stop();
         dispatcher.Request();
-        Thread.Sleep(100);
+        context.Drain();
 
         Assert.That(Volatile.Read(ref runs), Is.Zero,
                     "Requests arriving after shutdown must not be dispatched.");
@@ -297,21 +464,5 @@ public class CoalescingDispatcherTests
                 return;
             }
         }
-    }
-
-    private static void WaitFor(Func<bool> condition)
-    {
-        DateTime deadline = DateTime.UtcNow + s_timeout;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (condition())
-            {
-                return;
-            }
-
-            Thread.Sleep(5);
-        }
-
-        Assert.Fail("Timed out waiting for the expected state.");
     }
 }

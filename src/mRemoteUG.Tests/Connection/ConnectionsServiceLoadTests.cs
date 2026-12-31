@@ -42,6 +42,71 @@ public class ConnectionsServiceLoadTests
     }
 
     [Test]
+    public void TheStartupFileIsTheCustomOneWhenThatIsSwitchedOn()
+    {
+        Settings.Default.LoadConsFromCustomLocation = true;
+        Settings.Default.CustomConsPath = @"C:\somewhere\custom.xml";
+
+        Assert.That(ConnectionsService.GetStartupConnectionFileName(), Is.EqualTo(@"C:\somewhere\custom.xml"));
+    }
+
+    [Test]
+    public void TheStartupFileIsTheDefaultOneWhenNoCustomLocationIsSet()
+    {
+        Settings.Default.LoadConsFromCustomLocation = false;
+        Settings.Default.CustomConsPath = @"C:\somewhere\custom.xml";
+
+        Assert.That(
+            ConnectionsService.GetStartupConnectionFileName(),
+            Is.EqualTo(ConnectionsService.GetDefaultStartupConnectionFileName()));
+        Assert.That(ConnectionsService.GetStartupConnectionFileName(), Is.Not.EqualTo(@"C:\somewhere\custom.xml"));
+    }
+
+    /// <summary>
+    /// Back at the default location, the next start opens that file and not the custom one opened
+    /// before it (#531).
+    /// </summary>
+    /// <remarks>
+    /// The default location is the test host's own folder, not the application's: the product name
+    /// differs. The test still leaves alone a file that is there already.
+    /// </remarks>
+    [Test]
+    public void OpeningTheDefaultFileMakesItTheStartupFileAgain()
+    {
+        string defaultFile = ConnectionsService.GetDefaultStartupConnectionFileName();
+        // Not null: the path is a file in a per-user folder.
+        string defaultDirectory = Path.GetDirectoryName(defaultFile)!;
+        Assume.That(Path.GetFileName(defaultDirectory), Is.Not.EqualTo("mRemoteUG"),
+                    "This is the application's own folder.");
+        Assume.That(File.Exists(defaultFile), Is.False, "There is a default file already.");
+        bool createdDirectory = !Directory.Exists(defaultDirectory);
+        ConnectionsService service = NewService();
+        service.NewConnectionsFile(_openFile);
+        Assume.That(Settings.Default.LoadConsFromCustomLocation, Is.True);
+        try
+        {
+            Directory.CreateDirectory(defaultDirectory);
+            File.Copy(_openFile, defaultFile);
+
+            service.LoadConnections(false, defaultFile);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Settings.Default.LoadConsFromCustomLocation, Is.False);
+                Assert.That(ConnectionsService.GetStartupConnectionFileName(), Is.EqualTo(defaultFile));
+            });
+        }
+        finally
+        {
+            File.Delete(defaultFile);
+            if (createdDirectory)
+            {
+                Directory.Delete(defaultDirectory);
+            }
+        }
+    }
+
+    [Test]
     public void ASuccessfulLoadMarksTheFileLoaded()
     {
         ConnectionsService service = NewService();

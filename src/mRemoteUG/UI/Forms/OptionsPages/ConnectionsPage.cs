@@ -41,7 +41,7 @@ public sealed partial class ConnectionsPage
 
     public override void LoadSettings()
     {
-        base.SaveSettings();
+        base.LoadSettings();
 
         chkSingleClickOnConnectionOpensIt.Checked = Settings.Default.SingleClickOnConnectionOpensIt;
         chkSingleClickOnOpenedConnectionSwitchesToIt.Checked = Settings.Default.SingleClickSwitchesToOpenConnection;
@@ -109,7 +109,5 @@ public sealed partial class ConnectionsPage
         {
             Settings.Default.ConfirmCloseConnection = (int)ConfirmCloseMode.Never;
         }
-
-        Settings.Default.Save();
     }
 }

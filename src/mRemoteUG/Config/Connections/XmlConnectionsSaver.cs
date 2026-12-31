@@ -1,7 +1,6 @@
 using mRemoteUG.Config.DataProviders;
 using mRemoteUG.Config.Serializers.Xml;
 using mRemoteUG.Security;
-using mRemoteUG.Security.Factories;
 using mRemoteUG.Tree;
 using mRemoteUG.Tree.Root;
 
@@ -14,10 +13,7 @@ public class XmlConnectionsSaver
 
     public XmlConnectionsSaver(string connectionFileName, SaveFilter saveFilter)
     {
-        if (string.IsNullOrEmpty(connectionFileName))
-        {
-            throw new ArgumentException($"Argument '{nameof(connectionFileName)}' cannot be null or empty");
-        }
+        ArgumentException.ThrowIfNullOrEmpty(connectionFileName);
 
         ArgumentNullException.ThrowIfNull(saveFilter);
 
@@ -29,18 +25,18 @@ public class XmlConnectionsSaver
     {
         // No catch: a failure has to reach ConnectionsService.SaveConnections, which tells the user
         // and does not report a save that did not happen.
-        ICryptographyProvider cryptographyProvider = new CryptoProviderFactoryFromSettings().Build();
-        var connectionNodeSerializer = new XmlConnectionNodeSerializer(
-            cryptographyProvider,
-            connectionTreeModel.RootNodes.OfType<RootNodeInfo>().First().PasswordString.ConvertToSecureString(),
-            _saveFilter);
-        var xmlConnectionsSerializer = new XmlConnectionsSerializer(cryptographyProvider, connectionNodeSerializer)
-        {
-            UseFullEncryption = mRemoteUG.Settings.Default.EncryptCompleteConnectionsFile
-        };
+        IConnectionsFileCryptography fileCryptography = ConnectionsFileSaveCryptography.Choose(
+            connectionTreeModel.FileCryptography,
+            connectionTreeModel.RootNodes.OfType<RootNodeInfo>().First(),
+            ConnectionsFileSaveSettings.FromSettings());
+        var connectionNodeSerializer = new XmlConnectionNodeSerializer(fileCryptography, _saveFilter);
+        var xmlConnectionsSerializer = new XmlConnectionsSerializer(fileCryptography, connectionNodeSerializer);
         string xml = xmlConnectionsSerializer.Serialize(connectionTreeModel);
 
         var fileDataProvider = new FileDataProviderWithRollingBackup(_connectionFileName);
         fileDataProvider.Save(xml);
+
+        // Only once the file is written: the next save keeps this format and, for 3.0, this key.
+        connectionTreeModel.FileCryptography = fileCryptography;
     }
 }

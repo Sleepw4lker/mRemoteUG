@@ -4,6 +4,7 @@ using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol;
 using mRemoteUG.Connection.Protocol.RDP;
 using mRemoteUG.Security;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.UI.Window;
 
 using MSTSCLib;
@@ -62,15 +63,19 @@ public class RdpProtocolInitializeSettingsTests
         // itself carries. The tests of the other two modes set their own.
         Settings.Default.EmptyCredentials = "noinfo";
 
-        _window = new ConnectionWindow("initialize settings panel");
+        _window = new ConnectionWindow();
         _window.Show();
     }
 
     [TearDown]
     public void TearDown()
     {
-        try { _protocol?.Close(); } catch (Exception) { /* the test may never have hosted one */ }
-        Pump();
+        // The settings-only tests host nothing, so there is no teardown for the pump to finish.
+        if (_protocol != null)
+        {
+            try { _protocol.Close(); } catch (Exception) { /* the close is not what is under test */ }
+            MessagePump.UntilIdle();
+        }
         DeferredControlDisposal.ResetForTests();
         _protocol = null;
         _interfaceControl = null;
@@ -93,6 +98,22 @@ public class RdpProtocolInitializeSettingsTests
         {
             Assert.That(client.AdvancedSettings2.GrabFocusOnConnect, Is.True);
             Assert.That(client.AdvancedSettings3.EnableAutoReconnect, Is.True);
+        });
+    }
+
+    /// <summary>Behind another Tab, it would take the keyboard from there when it connects.</summary>
+    [Test]
+    public void FocusIsNotGrabbedOnATabThatIsNotSelected()
+    {
+        _window.Pages.AddTreeTab(new BaseWindow(), new BaseWindow());
+
+        MsRdpClient11NotSafeForScripting client = Initialize(
+            new ConnectionInfo(), ConnectionInfo.Force.InBackground);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_window.Pages.SelectedTab, Is.Null, "The background Tab was selected.");
+            Assert.That(client.AdvancedSettings2.GrabFocusOnConnect, Is.False);
         });
     }
 
@@ -223,7 +244,7 @@ public class RdpProtocolInitializeSettingsTests
         Settings.Default.EmptyCredentials = "custom";
         DefaultCredentials.Password = "fallback-secret";
 
-        Assert.That(RdpProtocol.GetPassword(missing, "alice", "CONTOSO", "server1"),
+        Assert.That(RdpProtocol.GetPassword(missing),
                     Is.EqualTo("fallback-secret"));
     }
 
@@ -234,7 +255,7 @@ public class RdpProtocolInitializeSettingsTests
         Settings.Default.EmptyCredentials = emptyCredentials;
         DefaultCredentials.Password = "fallback-secret";
 
-        Assert.That(RdpProtocol.GetPassword("", "alice", "CONTOSO", "server1"), Is.Empty);
+        Assert.That(RdpProtocol.GetPassword(""), Is.Empty);
     }
 
     [Test]
@@ -243,7 +264,7 @@ public class RdpProtocolInitializeSettingsTests
         Settings.Default.EmptyCredentials = "custom";
         Settings.Default.DefaultPassword = "";
 
-        Assert.That(RdpProtocol.GetPassword("", "alice", "CONTOSO", "server1"), Is.Empty);
+        Assert.That(RdpProtocol.GetPassword(""), Is.Empty);
     }
 
     [TestCase("windows")]
@@ -254,7 +275,7 @@ public class RdpProtocolInitializeSettingsTests
         Settings.Default.EmptyCredentials = emptyCredentials;
         DefaultCredentials.Password = "fallback-secret";
 
-        Assert.That(RdpProtocol.GetPassword("secret", "alice", "CONTOSO", "server1"), Is.EqualTo("secret"));
+        Assert.That(RdpProtocol.GetPassword("secret"), Is.EqualTo("secret"));
     }
 
     #endregion
@@ -332,6 +353,21 @@ public class RdpProtocolInitializeSettingsTests
         });
     }
 
+    [TestCase(RdpProtocol.RDPResolutions.FitToWindow)]
+    [TestCase(RdpProtocol.RDPResolutions.Fullscreen)]
+    [TestCase(RdpProtocol.RDPResolutions.SmartSize)]
+    public void AResolutionThatIsNotASizeHasNoRectangle(RdpProtocol.RDPResolutions resolution)
+    {
+        Assert.That(RdpProtocol.GetResolutionRectangle(resolution), Is.EqualTo(Rectangle.Empty));
+    }
+
+    [Test]
+    public void AFixedResolutionHasItsSizeAsRectangle()
+    {
+        Assert.That(RdpProtocol.GetResolutionRectangle(RdpProtocol.RDPResolutions.Res1152x864),
+                    Is.EqualTo(new Rectangle(0, 0, 1152, 864)));
+    }
+
     #endregion
 
     #region Console session, port, authentication, load balancing
@@ -339,7 +375,6 @@ public class RdpProtocolInitializeSettingsTests
     [TestCase(false, ConnectionInfo.Force.None, false)]
     [TestCase(true, ConnectionInfo.Force.None, true)]
     [TestCase(false, ConnectionInfo.Force.UseConsoleSession, true)]
-    [TestCase(true, ConnectionInfo.Force.DontUseConsoleSession, false)]
     public void TheConsoleSessionFollowsTheConnectionUnlessForced(
         bool useConsoleSession, ConnectionInfo.Force force, bool expected)
     {
@@ -374,6 +409,30 @@ public class RdpProtocolInitializeSettingsTests
         MsRdpClient11NotSafeForScripting client = Initialize(new ConnectionInfo { LoadBalanceInfo = loadBalanceInfo });
 
         Assert.That(client.AdvancedSettings2.LoadBalanceInfo, Is.EqualTo(loadBalanceInfo));
+    }
+
+    [Test]
+    public void LoadBalanceInfoIsWrittenAsUtf8WhenSetTo()
+    {
+        const string loadBalanceInfo = "tsv://MS Terminal Services Plugin.1.Sessions";
+
+        MsRdpClient11NotSafeForScripting client = Initialize(
+            new ConnectionInfo { LoadBalanceInfo = loadBalanceInfo },
+            configure: protocol => protocol.LoadBalanceInfoUseUtf8 = true);
+
+        Assert.That(client.AdvancedSettings2.LoadBalanceInfo,
+                    Is.EqualTo(AzureLoadBalanceInfoEncoder.Encode(loadBalanceInfo)));
+    }
+
+    [Test]
+    public void NoLoadBalanceInfoLeavesTheControlsEmptyEvenWhenSetToUtf8()
+    {
+        // Encoded, an empty value is not empty: it is the line break the encoder appends.
+        MsRdpClient11NotSafeForScripting client = Initialize(
+            new ConnectionInfo { LoadBalanceInfo = "" },
+            configure: protocol => protocol.LoadBalanceInfoUseUtf8 = true);
+
+        Assert.That(client.AdvancedSettings2.LoadBalanceInfo, Is.Empty);
     }
 
     #endregion
@@ -490,6 +549,93 @@ public class RdpProtocolInitializeSettingsTests
         });
     }
 
+    /// <summary>A connection behind a gateway, with its own credentials and the gateway's.</summary>
+    private static ConnectionInfo BehindAGateway(
+        RdpProtocol.RDGatewayUseConnectionCredentials useConnectionCredentials) =>
+        new()
+        {
+            Username = "alice",
+            Domain = "CONTOSO",
+            Password = "connection-secret",
+            RDGatewayUsageMethod = RdpProtocol.RDGatewayUsageMethod.Always,
+            RDGatewayHostname = "gateway.example.com",
+            RDGatewayUseConnectionCredentials = useConnectionCredentials,
+            RDGatewayUsername = "gwuser",
+            RDGatewayDomain = "GWDOMAIN",
+            RDGatewayPassword = "gateway-secret"
+        };
+
+    [Test]
+    public void AGatewayThatSharesTheConnectionsCredentialsGetsTheConnectionsUserNameAndDomain()
+    {
+        MsRdpClient11NotSafeForScripting client = Initialize(
+            BehindAGateway(RdpProtocol.RDGatewayUseConnectionCredentials.Yes));
+
+        Assume.That(client.TransportSettings.GatewayIsSupported, Is.Not.Zero,
+                    "This RDP control supports no gateway, so there is nothing to read back.");
+        Assert.Multiple(() =>
+        {
+            Assert.That(client.TransportSettings2.GatewayUsername, Is.EqualTo("alice"));
+            Assert.That(client.TransportSettings2.GatewayDomain, Is.EqualTo("CONTOSO"));
+            Assert.That(client.TransportSettings.GatewayCredsSource, Is.Not.EqualTo(1u),
+                        "A gateway sharing the connection's credentials was set to a smart card.");
+        });
+    }
+
+    [Test]
+    public void AGatewayWithItsOwnCredentialsGetsTheGatewaysUserNameAndDomain()
+    {
+        MsRdpClient11NotSafeForScripting client = Initialize(
+            BehindAGateway(RdpProtocol.RDGatewayUseConnectionCredentials.No));
+
+        Assume.That(client.TransportSettings.GatewayIsSupported, Is.Not.Zero,
+                    "This RDP control supports no gateway, so there is nothing to read back.");
+        Assert.Multiple(() =>
+        {
+            Assert.That(client.TransportSettings2.GatewayUsername, Is.EqualTo("gwuser"));
+            Assert.That(client.TransportSettings2.GatewayDomain, Is.EqualTo("GWDOMAIN"));
+            Assert.That(client.TransportSettings2.GatewayCredSharing, Is.Zero);
+            Assert.That(client.TransportSettings.GatewayCredsSource, Is.Not.EqualTo(1u),
+                        "A gateway with its own credentials was set to a smart card.");
+        });
+    }
+
+    [Test]
+    public void AGatewaySetToASmartCardTakesItsCredentialsFromTheCard()
+    {
+        MsRdpClient11NotSafeForScripting client = Initialize(
+            BehindAGateway(RdpProtocol.RDGatewayUseConnectionCredentials.SmartCard));
+
+        Assume.That(client.TransportSettings.GatewayIsSupported, Is.Not.Zero,
+                    "This RDP control supports no gateway, so there is nothing to read back.");
+        Assert.Multiple(() =>
+        {
+            Assert.That(client.TransportSettings.GatewayCredsSource, Is.EqualTo(1u)); // TSC_PROXY_CREDS_MODE_SMARTCARD
+            Assert.That(client.TransportSettings2.GatewayCredSharing, Is.Zero);
+            Assert.That(client.TransportSettings2.GatewayUsername, Is.Empty,
+                        "A smart card gateway was handed a user name.");
+        });
+    }
+
+    [TestCase(RdpProtocol.RDGatewayUseConnectionCredentials.Yes)]
+    [TestCase(RdpProtocol.RDGatewayUseConnectionCredentials.No)]
+    public void NoCredentialsHandsTheGatewayNoUserName(
+        RdpProtocol.RDGatewayUseConnectionCredentials useConnectionCredentials)
+    {
+        MsRdpClient11NotSafeForScripting client = Initialize(
+            BehindAGateway(useConnectionCredentials), ConnectionInfo.Force.NoCredentials);
+
+        Assume.That(client.TransportSettings.GatewayIsSupported, Is.Not.Zero,
+                    "This RDP control supports no gateway, so there is nothing to read back.");
+        Assert.Multiple(() =>
+        {
+            Assert.That(client.TransportSettings2.GatewayUsername, Is.Empty);
+            Assert.That(client.TransportSettings2.GatewayDomain, Is.Empty);
+            Assert.That(client.TransportSettings.GatewayHostname, Is.EqualTo("gateway.example.com"),
+                        "NoCredentials dropped the gateway itself, not only its credentials.");
+        });
+    }
+
     #endregion
 
     /// <summary>
@@ -498,20 +644,23 @@ public class RdpProtocolInitializeSettingsTests
     /// </summary>
     [MemberNotNull(nameof(_protocol), nameof(_interfaceControl))]
     private MsRdpClient11NotSafeForScripting Initialize(
-        ConnectionInfo connectionInfo, ConnectionInfo.Force force = ConnectionInfo.Force.None)
+        ConnectionInfo connectionInfo, ConnectionInfo.Force force = ConnectionInfo.Force.None,
+        Action<RdpProtocol>? configure = null)
     {
         connectionInfo.Name = "server1";
         connectionInfo.Hostname = "127.0.0.2";
-        TabPage tabPage = _window.AddConnectionTab(connectionInfo)
+        ConnectionTabPage tabPage = _window.AddConnectionTab(
+                connectionInfo, force.HasFlag(ConnectionInfo.Force.InBackground))
             ?? throw new AssertionException("AddConnectionTab returned no tab page.");
 
         _protocol = new RdpProtocol { Force = force };
+        configure?.Invoke(_protocol);
         _interfaceControl = new InterfaceControl(tabPage, _protocol, connectionInfo);
         _protocol.InterfaceControl = _interfaceControl;
 
         Assert.That(_protocol.Initialize(), Is.True,
                     "RdpProtocol.Initialize() failed - no RDP ActiveX control could be created.");
-        Pump();
+        MessagePump.UntilIdle();
         return (MsRdpClient11NotSafeForScripting?)RdpControl().GetOcx()
                ?? throw new AssertionException("The RDP control has no OCX.");
     }
@@ -520,13 +669,4 @@ public class RdpProtocolInitializeSettingsTests
     private AxHost RdpControl() =>
         (_interfaceControl ?? throw new InvalidOperationException("No session has been hosted yet."))
         .Controls.OfType<AxHost>().Single();
-
-    private static void Pump()
-    {
-        for (int i = 0; i < 40; i++)
-        {
-            Application.DoEvents();
-            Thread.Sleep(5);
-        }
-    }
 }

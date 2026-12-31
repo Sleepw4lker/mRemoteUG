@@ -1,4 +1,5 @@
 using mRemoteUG.Connection.Protocol;
+using mRemoteUG.Tests.TestHelpers;
 
 using NUnit.Framework;
 
@@ -83,49 +84,30 @@ public class ProtocolBaseIdleTeardownQueueTests
     public void QueuedWorkRunsOnTheMessageLoopsIdleTurnInOrder()
     {
         var order = new List<int>();
-        Exception? failure = null;
 
-        // Its own STA thread with its own message loop. Application.Run/ExitThread act on the
-        // thread that calls them, and running them on the shared test thread tears the message
-        // loop out from under every fixture that follows.
-        var thread = new Thread(() =>
+        // Its own thread with its own message loop (see MessageLoopThread).
+        MessageLoopThread.Run(() =>
         {
-            try
-            {
-                var protocol = new QueueingProtocol();
-                protocol.QueueWhenIdle(() => order.Add(1));
-                protocol.QueueWhenIdle(() => order.Add(2));
-                protocol.QueueWhenIdle(() => order.Add(3));
+            var protocol = new QueueingProtocol();
+            protocol.QueueWhenIdle(() => order.Add(1));
+            protocol.QueueWhenIdle(() => order.Add(2));
+            protocol.QueueWhenIdle(() => order.Add(3));
 
-                DateTime deadline = DateTime.UtcNow.AddSeconds(5);
-                using var poller = new System.Windows.Forms.Timer { Interval = 25 };
-                poller.Tick += (sender, args) =>
+            DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+            using var poller = new System.Windows.Forms.Timer { Interval = 25 };
+            poller.Tick += (sender, args) =>
+            {
+                if (order.Count < 3 && DateTime.UtcNow <= deadline)
                 {
-                    if (order.Count < 3 && DateTime.UtcNow <= deadline)
-                    {
-                        return;
-                    }
+                    return;
+                }
 
-                    poller.Stop();
-                    Application.ExitThread();
-                };
-                poller.Start();
-                Application.Run();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.That(thread.Join(TimeSpan.FromSeconds(20)), Is.True, "The message loop thread never finished.");
-
-        if (failure != null)
-        {
-            throw failure;
-        }
+                poller.Stop();
+                Application.ExitThread();
+            };
+            poller.Start();
+            Application.Run();
+        }, TimeSpan.FromSeconds(20));
 
         Assert.That(order, Is.EqualTo(s_orderOneTwoThree),
                     "Queued teardowns did not all run on idle turns, in order. If Application.Idle " +

@@ -27,10 +27,11 @@ public class PreviousSessionOpenerTests
     }
 
     [Test]
-    public void AllRequestedSessionsAreReopened()
+    public void AllRequestedSessionsAreReopenedInTheBackground()
     {
         _previousSessionOpener.Execute(_connectionTree);
-        _connectionInitiator.ReceivedWithAnyArgs(2).OpenConnection(new ConnectionInfo());
+        _connectionInitiator.Received(2).OpenConnection(
+            Arg.Is<ConnectionInfo>(connection => connection.PleaseConnect), ConnectionInfo.Force.InBackground);
     }
 
     [Test]

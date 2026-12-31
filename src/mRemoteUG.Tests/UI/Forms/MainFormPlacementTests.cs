@@ -5,13 +5,11 @@ using NUnit.Framework;
 namespace mRemoteUG.Tests.UI.Forms;
 
 /// <summary>
-/// The arithmetic behind restoring the main window: the saved size and toolbar offset are
-/// physical pixels at the DPI they were saved at, and the window has to end up on a screen.
+/// The arithmetic behind restoring the main window: the saved size is in
+/// physical pixels at the DPI it was saved at, and the window has to end up on a screen.
 /// </summary>
 /// <remarks>
-/// The same rules <see cref="MainLayoutSettings"/> applies to the left column width, and the
-/// same caveat: settings written before the DPI was recorded have it at 0 and are taken at
-/// face value.
+/// Settings written before the DPI was recorded have it at 0 and are taken at face value.
 /// </remarks>
 [TestFixture]
 public class MainFormPlacementTests
@@ -71,20 +69,6 @@ public class MainFormPlacementTests
                                            });
 
         Assert.That(asked, Is.EqualTo(savedLocation));
-    }
-
-    [TestCase(600, 40, 192, 96, 300, 20, TestName = "Saved at 200%, now 100%: halved")]
-    [TestCase(300, 20, 96, 192, 600, 40, TestName = "Saved at 100%, now 200%: doubled")]
-    [TestCase(300, 20, 96, 96, 300, 20, TestName = "Same DPI: unchanged")]
-    [TestCase(300, 20, 0, 192, 300, 20, TestName = "No recorded DPI: unchanged")]
-    [TestCase(300, 20, -1, 192, 300, 20, TestName = "Invalid recorded DPI: unchanged")]
-    [TestCase(100, 200, 144, 96, 67, 133, TestName = "Toolbar offset rounded, not truncated")]
-    public void AToolbarOffsetIsRescaledToTheCurrentDpi(
-        int x, int y, int savedDpi, int currentDpi, int expectedX, int expectedY)
-    {
-        Point rescaled = MainFormPlacement.RescaleSavedToolbarLocation(new Point(x, y), savedDpi, currentDpi);
-
-        Assert.That(rescaled, Is.EqualTo(new Point(expectedX, expectedY)));
     }
 
     /// <summary>

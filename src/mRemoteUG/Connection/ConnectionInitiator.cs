@@ -6,9 +6,7 @@ using mRemoteUG.Connection.Protocol;
 using mRemoteUG.Connection.Protocol.RDP;
 using mRemoteUG.Container;
 using mRemoteUG.Messages;
-using mRemoteUG.UI;
-using mRemoteUG.UI.Forms;
-using mRemoteUG.UI.Panels;
+using mRemoteUG.UI.Layout;
 using mRemoteUG.UI.Window;
 
 
@@ -25,7 +23,19 @@ public class ConnectionInitiator : IConnectionInitiator
 
     public void OpenConnection(ContainerInfo containerInfo, ConnectionInfo.Force force = ConnectionInfo.Force.None)
     {
-        OpenConnection(containerInfo, force, null);
+        // One box for everything in the folder that cannot be opened
+        using IDisposable oneBox = Runtime.MessageCollector.HoldMessageBoxes();
+        foreach (ConnectionInfo child in containerInfo.Children)
+        {
+            if (child is ContainerInfo childAsContainer)
+            {
+                OpenConnection(childAsContainer, force);
+            }
+            else
+            {
+                Open(child, force);
+            }
+        }
     }
 
     public void OpenConnection(ConnectionInfo connectionInfo)
@@ -36,7 +46,8 @@ public class ConnectionInitiator : IConnectionInitiator
         }
         catch (Exception ex)
         {
-            Runtime.MessageCollector.AddExceptionMessage(Language.strConnectionOpenFailed, ex);
+            Runtime.MessageCollector.AddExceptionMessage(
+                Language.strConnectionOpenFailed, ex, MessageBoxKind.UserAction, OpenFailedHeading(connectionInfo));
         }
     }
 
@@ -44,11 +55,12 @@ public class ConnectionInitiator : IConnectionInitiator
     {
         try
         {
-            OpenConnection(connectionInfo, force, null);
+            Open(connectionInfo, force);
         }
         catch (Exception ex)
         {
-            Runtime.MessageCollector.AddExceptionMessage(Language.strConnectionOpenFailed, ex);
+            Runtime.MessageCollector.AddExceptionMessage(
+                Language.strConnectionOpenFailed, ex, MessageBoxKind.UserAction, OpenFailedHeading(connectionInfo));
         }
     }
 
@@ -60,62 +72,51 @@ public class ConnectionInitiator : IConnectionInitiator
             return false;
         }
 
-        var connectionWindow = (ConnectionWindow?)interfaceControl.FindForm();
-        connectionWindow?.Focus();
-        var findForm = (ConnectionWindow?)interfaceControl.FindForm();
-        if (findForm != null)
-        {
-            FrmMain.Default.Layout.ActivateDocument(findForm);
-        }
+        interfaceControl.FindForm()?.Focus();
 
         // The tab is selected only when the control still sits on one; a control already
         // taken off its tab has no tab to bring forward.
-        if (interfaceControl.Parent is TabPage tabPage && tabPage.Parent is TabControl tabController)
+        if (interfaceControl.Parent is ConnectionTabPage { Parent: SessionPages pages } tab)
         {
-            tabController.SelectedTab = tabPage;
+            pages.SelectedTab = tab;
         }
 
         return true;
     }
 
-    #region Private
-    private void OpenConnection(ContainerInfo containerInfo, ConnectionInfo.Force force, Form? conForm)
+    /// <summary>The line above the reason in the box about a Connection that could not be opened.</summary>
+    [SuppressMessage("Performance", "CA1863",
+                     Justification = "The format is a localized resource read at run time; "
+                                     + "a cached CompositeFormat would freeze the UI language.")]
+    internal static string OpenFailedHeading(ConnectionInfo connectionInfo)
     {
-        List<ConnectionInfo> children = containerInfo.Children;
-        if (children.Count == 0)
-        {
-            return;
-        }
-
-        foreach (ConnectionInfo child in children)
-        {
-            var childAsContainer = child as ContainerInfo;
-            if (childAsContainer != null)
-            {
-                OpenConnection(childAsContainer, force, conForm);
-            }
-            else
-            {
-                OpenConnection(child, force, conForm);
-            }
-        }
+        ArgumentNullException.ThrowIfNull(connectionInfo);
+        return string.Format(CultureInfo.CurrentCulture, Language.strCouldNotOpenConnection, connectionInfo.Name);
     }
 
-    private void OpenConnection(ConnectionInfo connectionInfo, ConnectionInfo.Force force, Form? conForm)
+    #region Private
+    private void Open(ConnectionInfo connectionInfo, ConnectionInfo.Force force)
     {
+        // Creating the RDP control pumps messages; a box must not open in there
+        using IDisposable oneBox = Runtime.MessageCollector.HoldMessageBoxes();
+        bool inBackground = force.HasFlag(ConnectionInfo.Force.InBackground);
         try
         {
             if (connectionInfo.Hostname == "")
             {
                 Runtime.MessageCollector.AddMessage(
                     MessageClass.WarningMsg,
-                    Language.strConnectionOpenFailedNoHostname);
+                    Language.strConnectionOpenFailedNoHostname,
+                    MessageBoxKind.UserAction,
+                    OpenFailedHeading(connectionInfo));
                 return;
             }
 
             if ((force & ConnectionInfo.Force.DoNotJump) != ConnectionInfo.Force.DoNotJump)
             {
-                if (SwitchToOpenConnection(connectionInfo))
+                if (inBackground
+                        ? FindConnectionContainer(connectionInfo) != null
+                        : SwitchToOpenConnection(connectionInfo))
                 {
                     return;
                 }
@@ -127,39 +128,44 @@ public class ConnectionInitiator : IConnectionInitiator
                 return;
             }
 
-            string? connectionPanel = SetConnectionPanel(connectionInfo, force);
-            if (string.IsNullOrEmpty(connectionPanel))
+            ConnectionWindow window = Runtime.SessionWindow
+                ?? throw new InvalidOperationException("The main form has no session window yet.");
+            if (!inBackground)
             {
-                return;
+                window.Focus();
             }
 
-            Form connectionForm = SetConnectionForm(conForm, connectionPanel);
-            Control connectionContainer = SetConnectionContainer(connectionInfo, connectionForm);
-            SetConnectionFormEventHandlers(newProtocol, connectionForm);
+            ConnectionTabPage tab = SetConnectionContainer(connectionInfo, window, inBackground);
+            newProtocol.Closed += window.OnProtocolClosed;
             SetConnectionEventHandlers(newProtocol);
-            BuildConnectionInterfaceController(connectionInfo, newProtocol, connectionContainer);
+            BuildConnectionInterfaceController(connectionInfo, newProtocol, tab);
 
             newProtocol.Force = force;
 
-            if (newProtocol.Initialize() == false)
+            try
             {
-                newProtocol.Close();
-                return;
+                if (newProtocol.Initialize() == false || newProtocol.Connect() == false)
+                {
+                    newProtocol.Close();
+                    return;
+                }
             }
-
-            if (newProtocol.Connect() == false)
+            finally
             {
-                newProtocol.Close();
-                return;
+                if (inBackground)
+                {
+                    window.FinishBackgroundOpen(tab, newProtocol);
+                }
             }
 
             connectionInfo.OpenConnections.Add(newProtocol);
             _activeConnections.Add(connectionInfo.ConstantID);
-            FrmMain.Default.SelectedConnection = connectionInfo;
+            window.UpdateSelectedConnection();
         }
         catch (Exception ex)
         {
-            Runtime.MessageCollector.AddExceptionMessage(Language.strConnectionOpenFailed, ex);
+            Runtime.MessageCollector.AddExceptionMessage(
+                Language.strConnectionOpenFailed, ex, MessageBoxKind.UserAction, OpenFailedHeading(connectionInfo));
         }
     }
 
@@ -170,101 +176,24 @@ public class ConnectionInitiator : IConnectionInitiator
             return null;
         }
 
-        // No window list yet means no windows yet, so nothing can be showing this connection.
-        WindowList? windowList = Runtime.WindowList;
-        if (windowList == null)
-        {
-            return null;
-        }
-
-        for (int i = 0; i <= windowList.Count - 1; i++)
-        {
-            var window = windowList[i] as ConnectionWindow;
-            ConnectionWindow? connectionWindow = window;
-            if (connectionWindow?.TabController == null)
-            {
-                continue;
-            }
-
-            foreach (TabPage t in connectionWindow.TabController.TabPages)
-            {
-                var ic = t.Controls[0] as InterfaceControl;
-                if (ic == null)
-                {
-                    continue;
-                }
-
-                if (ic.Info == connectionInfo)
-                {
-                    return ic;
-                }
-            }
-        }
-        return null;
+        // No session window yet means nothing can be showing this connection.
+        // A Tab whose control has already gone, as mid-teardown, is not a match.
+        return Runtime.SessionWindow?.Pages.Tabs
+            .Where(tab => tab.Controls.Count > 0)
+            .Select(tab => tab.Controls[0])
+            .OfType<InterfaceControl>()
+            .FirstOrDefault(control => control.Info == connectionInfo);
     }
 
-    internal static string? SetConnectionPanel(ConnectionInfo connectionInfo, ConnectionInfo.Force force)
-    {
-        string connectionPanel = "";
-        if (connectionInfo.Panel == ""
-            || (force & ConnectionInfo.Force.OverridePanel) == ConnectionInfo.Force.OverridePanel
-               | Settings.Default.AlwaysShowPanelSelectionDlg)
-        {
-            // ShowDialog does not dispose, and this runs once per Session opened whenever the
-            // Connection has no Panel of its own - so without the using it was a whole Form and
-            // its components each time.
-            using (var frmPnl = new FrmChoosePanel())
-            {
-                if (frmPnl.ShowDialog() == DialogResult.OK)
-                {
-                    connectionPanel = frmPnl.Panel;
-                }
-                else
-                {
-                    return null;
-                }
-            }
-        }
-        else
-        {
-            connectionPanel = connectionInfo.Panel;
-        }
-        return connectionPanel;
-    }
-
-    private static Form SetConnectionForm(Form? conForm, string connectionPanel)
-    {
-        Form? connectionForm = conForm
-            ?? (Runtime.WindowList ?? throw new InvalidOperationException("The main form has no window list yet."))
-                .FromString(connectionPanel);
-
-        if (connectionForm == null)
-        {
-            // AddPanel has already logged why; this replaces the NRE on Focus() below.
-            connectionForm = PanelAdder.AddPanel(connectionPanel)
-                ?? throw new InvalidOperationException("The connection panel could not be added.");
-        }
-        else
-        {
-            FrmMain.Default.Layout.ActivateDocument((ConnectionWindow)connectionForm);
-        }
-
-        connectionForm.Focus();
-        return connectionForm;
-    }
-
-    private static Control SetConnectionContainer(ConnectionInfo connectionInfo, Form connectionForm)
+    private static ConnectionTabPage SetConnectionContainer(
+        ConnectionInfo connectionInfo,
+        ConnectionWindow window,
+        bool inBackground)
     {
         // Null only when AddConnectionTab caught and logged an exception. Going on would host the
         // session in an InterfaceControl with no parent; this stops the open there instead.
-        Control connectionContainer = ((ConnectionWindow)connectionForm).AddConnectionTab(connectionInfo)
+        return window.AddConnectionTab(connectionInfo, inBackground)
             ?? throw new InvalidOperationException("The connection tab could not be added.");
-        return connectionContainer;
-    }
-
-    private static void SetConnectionFormEventHandlers(ProtocolBase newProtocol, Form connectionForm)
-    {
-        newProtocol.Closed += ((ConnectionWindow)connectionForm).OnProtocolClosed;
     }
 
     private void SetConnectionEventHandlers(ProtocolBase newProtocol)
@@ -288,14 +217,13 @@ public class ConnectionInitiator : IConnectionInitiator
     [SuppressMessage("Performance", "CA1863",
                      Justification = "The format is a localized resource read at run time; "
                                      + "a cached CompositeFormat would freeze the UI language.")]
-    private static void Prot_Event_Disconnected(object sender, string disconnectedMessage)
+    internal static void Prot_Event_Disconnected(object sender, string disconnectedMessage)
     {
         try
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.InformationMsg,
-                string.Format(CultureInfo.CurrentCulture, Language.strProtocolEventDisconnected, disconnectedMessage),
-                true);
+                string.Format(CultureInfo.CurrentCulture, Language.strProtocolEventDisconnected, disconnectedMessage));
 
             var prot = (ProtocolBase)sender;
             if (prot.AssignedInterfaceControl.Info.Protocol != ProtocolType.RDP)
@@ -306,6 +234,7 @@ public class ConnectionInitiator : IConnectionInitiator
             string reasonCode = disconnectedMessage.Split("\r\n".ToCharArray())[0];
             string desc = disconnectedMessage.Replace("\r\n", " ");
 
+            // Only logged, as for a fatal error below: the Session's own Tab shows the reason (ADR-0064).
             if (Convert.ToInt32(reasonCode, CultureInfo.InvariantCulture) > 3)
             {
                 Runtime.MessageCollector.AddMessage(
@@ -327,13 +256,11 @@ public class ConnectionInitiator : IConnectionInitiator
         try
         {
             var prot = (ProtocolBase)sender;
-            Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg, Language.strConnenctionCloseEvent, true);
+            Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg, Language.strConnenctionCloseEvent);
             string connDetail = prot.AssignedInterfaceControl.Info.Hostname != ""
                 ? prot.AssignedInterfaceControl.Info.Hostname
                 : "UNKNOWN";
 
-            // onlyLog: a routine close is not worth stealing the UI thread to slide the
-            // notification panel open (MessageFocusDecorator) while the session is tearing down.
             Runtime.MessageCollector.AddMessage(
                 MessageClass.InformationMsg,
                 string.Format(
@@ -341,8 +268,7 @@ public class ConnectionInitiator : IConnectionInitiator
                     Language.strConnenctionClosedByUser,
                     connDetail,
                     prot.AssignedInterfaceControl.Info.Protocol,
-                    Environment.UserName),
-                true);
+                    Environment.UserName));
             prot.AssignedInterfaceControl.Info.OpenConnections.Remove(prot);
             if (_activeConnections.Contains(prot.AssignedInterfaceControl.Info.ConstantID))
             {
@@ -361,7 +287,7 @@ public class ConnectionInitiator : IConnectionInitiator
     private static void Prot_Event_Connected(object sender)
     {
         var prot = (ProtocolBase)sender;
-        Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg, Language.strConnectionEventConnected, true);
+        Runtime.MessageCollector.AddMessage(MessageClass.InformationMsg, Language.strConnectionEventConnected);
         Runtime.MessageCollector.AddMessage(
             MessageClass.InformationMsg,
             string.Format(
@@ -377,14 +303,13 @@ public class ConnectionInitiator : IConnectionInitiator
     [SuppressMessage("Performance", "CA1863",
                      Justification = "The format is a localized resource read at run time; "
                                      + "a cached CompositeFormat would freeze the UI language.")]
-    private static void Prot_Event_ErrorOccured(object sender, string errorMessage)
+    internal static void Prot_Event_ErrorOccured(object sender, string errorMessage)
     {
         try
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.InformationMsg,
-                Language.strConnectionEventErrorOccured,
-                true);
+                Language.strConnectionEventErrorOccured);
             var prot = (ProtocolBase)sender;
 
             if (prot.AssignedInterfaceControl.Info.Protocol != ProtocolType.RDP)

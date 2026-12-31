@@ -4,6 +4,7 @@ using System.Text;
 using Serilog.Core;
 using Serilog.Events;
 using Serilog.Formatting;
+using Serilog.Parsing;
 
 namespace mRemoteUG.App.Logging;
 
@@ -36,9 +37,15 @@ internal sealed class RollingLogFileSink : ILogEventSink, IDisposable
     private readonly int _maximumBackups;
     private readonly ITextFormatter _formatter;
 
+    private const string RollingSuffix = ".rolling";
+
     private FileStream? _stream;
     private StreamWriter? _writer;
     private bool _disposed;
+
+    // The size at which the next roll is tried: the limit, or after a failed roll one limit more.
+    private long _nextRollAt;
+    private bool _rollFailureLogged;
 
     /// <remarks>
     /// Opens the file. Constructing this is therefore the moment a log file comes into
@@ -52,6 +59,7 @@ internal sealed class RollingLogFileSink : ILogEventSink, IDisposable
         _maximumFileSizeBytes = maximumFileSizeBytes;
         _maximumBackups = maximumBackups;
         _formatter = formatter;
+        _nextRollAt = maximumFileSizeBytes;
 
         Open();
     }
@@ -106,19 +114,56 @@ internal sealed class RollingLogFileSink : ILogEventSink, IDisposable
 
     private void RollIfNeeded()
     {
-        if (_stream == null || _stream.Length < _maximumFileSizeBytes)
+        if (_stream == null || _stream.Length < _nextRollAt)
         {
             return;
         }
 
         Close();
-        ShiftBackups();
+
+        // The live file is moved aside before any backup is touched. Another process holding it
+        // without delete sharing makes the move fail, and the roll used to find that out only
+        // after dropping the oldest backup and walking the rest down: one backup lost per event
+        // from then on (#382).
+        string rolling = _path + RollingSuffix;
+        Exception? failure = TryMove(_path, rolling);
+        if (failure == null)
+        {
+            ShiftBackups();
+            Move(rolling, BackupPath(1));
+        }
+
         Open();
+
+        if (failure == null)
+        {
+            _nextRollAt = _maximumFileSizeBytes;
+            _rollFailureLogged = false;
+            return;
+        }
+
+        // Keep writing to the live file, and try again at the next size threshold rather than on
+        // every event.
+        _nextRollAt = (_stream?.Length ?? 0) + _maximumFileSizeBytes;
+        if (!_rollFailureLogged && _writer != null)
+        {
+            _rollFailureLogged = true;
+            _formatter.Format(RollFailureEvent(failure), _writer);
+            _writer.Flush();
+        }
+    }
+
+    private LogEvent RollFailureEvent(Exception failure)
+    {
+        string text = $"The log file {_path} could not be rolled, so it keeps growing: {failure.Message}";
+        var property = new LogEventProperty(SerilogLogSink.MessageProperty, new ScalarValue(text));
+        MessageTemplate template = new MessageTemplateParser().Parse("{" + SerilogLogSink.MessageProperty + "}");
+        return new LogEvent(DateTimeOffset.Now, LogEventLevel.Warning, null, template, [property]);
     }
 
     /// <remarks>
     /// Oldest first, so nothing is overwritten while it is still wanted: drop the last backup,
-    /// walk the rest down one, then the live file becomes .1.
+    /// then walk the rest down one. The live file has already been moved aside.
     /// </remarks>
     private void ShiftBackups()
     {
@@ -128,8 +173,6 @@ internal sealed class RollingLogFileSink : ILogEventSink, IDisposable
         {
             Move(BackupPath(index), BackupPath(index + 1));
         }
-
-        Move(_path, BackupPath(1));
     }
 
     private string BackupPath(int index)
@@ -187,6 +230,20 @@ internal sealed class RollingLogFileSink : ILogEventSink, IDisposable
         }
         catch (Exception)
         {
+        }
+    }
+
+    /// <returns>Why the move failed, or <see langword="null"/> when it was made.</returns>
+    private static Exception? TryMove(string from, string to)
+    {
+        try
+        {
+            File.Move(from, to, true);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ex;
         }
     }
 

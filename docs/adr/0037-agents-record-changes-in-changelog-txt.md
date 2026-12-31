@@ -1,6 +1,6 @@
 ---
 date: 2026-10-21
-status: accepted
+status: accepted, amended by ADR-0055
 ---
 
 # Agents record user-visible changes in CHANGELOG.TXT

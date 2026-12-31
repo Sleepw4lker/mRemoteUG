@@ -1,5 +1,3 @@
-using System.Security;
-
 using mRemoteUG.Security;
 using mRemoteUG.Security.Authentication;
 using mRemoteUG.Security.SymmetricEncryption;
@@ -14,8 +12,8 @@ public class PasswordAuthenticatorTests
     private readonly AeadCryptographyProvider _cryptographyProvider =
         new AeadCryptographyProvider { KeyDerivationIterations = 10000 };
     private readonly string _cipherText;
-    private readonly SecureString _correctPassword = "9theCorrectPass#5".ConvertToSecureString();
-    private readonly SecureString _wrongPassword = "wrongPassword".ConvertToSecureString();
+    private readonly string _correctPassword = "9theCorrectPass#5";
+    private readonly string _wrongPassword = "wrongPassword";
 
     // A constructor rather than a [SetUp], because _cipherText is derived from two of the
     // fields above and a field initializer may not reference them. Nothing here is mutated
@@ -49,7 +47,7 @@ public class PasswordAuthenticatorTests
     {
         bool wasCalled = false;
 
-        SecureString? AuthenticationRequestor()
+        string? AuthenticationRequestor()
         {
             wasCalled = true;
             return _correctPassword;
@@ -64,7 +62,7 @@ public class PasswordAuthenticatorTests
     public void AuthenticationRequestorNotCalledWhenInitialPasswordIsCorrect()
     {
         bool wasCalled = false;
-        SecureString? AuthenticationRequestor()
+        string? AuthenticationRequestor()
         {
             wasCalled = true;
             return _correctPassword;
@@ -86,11 +84,11 @@ public class PasswordAuthenticatorTests
     [Test]
     public void TheCorrectPasswordOnTheLastPromptIsTried()
     {
-        SecureString thirdAnswer = "9theCorrectPass#5".ConvertToSecureString();
-        var answers = new Queue<SecureString>(
+        string thirdAnswer = "9theCorrectPass#5";
+        var answers = new Queue<string>(
         [
-            "wrongAnswer1".ConvertToSecureString(),
-            "wrongAnswer2".ConvertToSecureString(),
+            "wrongAnswer1",
+            "wrongAnswer2",
             thirdAnswer,
         ]);
 
@@ -108,7 +106,7 @@ public class PasswordAuthenticatorTests
     [Test]
     public void AuthenticationFailsWhenAuthenticationRequestorGivenEmptyPassword()
     {
-        var authenticator = new PasswordAuthenticator(_cryptographyProvider, _cipherText, () => new SecureString());
+        var authenticator = new PasswordAuthenticator(_cryptographyProvider, _cipherText, () => "");
         bool authenticated = authenticator.Authenticate(_wrongPassword);
         Assert.That(!authenticated);
     }
@@ -117,10 +115,10 @@ public class PasswordAuthenticatorTests
     public void AnEmptyPasswordFromTheRequestorEndsTheAttemptsAtOnce()
     {
         int authAttempts = 0;
-        SecureString? AuthenticationRequestor()
+        string? AuthenticationRequestor()
         {
             authAttempts++;
-            return new SecureString();
+            return "";
         }
 
         var authenticator = new PasswordAuthenticator(_cryptographyProvider, _cipherText, AuthenticationRequestor);
@@ -138,10 +136,10 @@ public class PasswordAuthenticatorTests
     {
         var recorder = new RecordingCryptographyProvider(_cryptographyProvider);
         int authAttempts = 0;
-        SecureString? AuthenticationRequestor()
+        string? AuthenticationRequestor()
         {
             authAttempts++;
-            return $"wrongAnswer{authAttempts}".ConvertToSecureString();
+            return $"wrongAnswer{authAttempts}";
         }
 
         var authenticator = new PasswordAuthenticator(recorder, _cipherText, AuthenticationRequestor);
@@ -163,10 +161,10 @@ public class PasswordAuthenticatorTests
         const int customMaxAttempts = 5;
         var recorder = new RecordingCryptographyProvider(_cryptographyProvider);
         int authAttempts = 0;
-        SecureString? AuthenticationRequestor()
+        string? AuthenticationRequestor()
         {
             authAttempts++;
-            return $"wrongAnswer{authAttempts}".ConvertToSecureString();
+            return $"wrongAnswer{authAttempts}";
         }
 
         var authenticator =
@@ -192,9 +190,9 @@ public class PasswordAuthenticatorTests
     {
         // Spaces are user input, not damaged data: unlike an empty answer, they are tried, and
         // like a wrong password they lead to another prompt rather than ending the load.
-        var answers = new Queue<SecureString>(["   ".ConvertToSecureString(), _correctPassword]);
+        var answers = new Queue<string>(["   ", _correctPassword]);
         int authAttempts = 0;
-        SecureString? AuthenticationRequestor()
+        string? AuthenticationRequestor()
         {
             authAttempts++;
             return answers.Dequeue();
@@ -216,7 +214,7 @@ public class PasswordAuthenticatorTests
         // Damaged data is not a wrong password: no answer to a prompt could decrypt it, so
         // asking for one would only end in a misleading "wrong password".
         bool wasCalled = false;
-        SecureString? AuthenticationRequestor()
+        string? AuthenticationRequestor()
         {
             wasCalled = true;
             return _correctPassword;
@@ -239,8 +237,6 @@ public class PasswordAuthenticatorTests
     {
         public List<string> TriedKeys { get; } = [];
 
-        public int BlockSizeInBytes => inner.BlockSizeInBytes;
-
         public BlockCipherEngines CipherEngine => inner.CipherEngine;
 
         public BlockCipherModes CipherMode => inner.CipherMode;
@@ -251,11 +247,11 @@ public class PasswordAuthenticatorTests
             set => inner.KeyDerivationIterations = value;
         }
 
-        public string Encrypt(string plainText, SecureString encryptionKey) => inner.Encrypt(plainText, encryptionKey);
+        public string Encrypt(string plainText, string encryptionKey) => inner.Encrypt(plainText, encryptionKey);
 
-        public string Decrypt(string cipherText, SecureString decryptionKey)
+        public string Decrypt(string cipherText, string decryptionKey)
         {
-            TriedKeys.Add(decryptionKey.ConvertToUnsecureString());
+            TriedKeys.Add(decryptionKey);
             return inner.Decrypt(cipherText, decryptionKey);
         }
     }

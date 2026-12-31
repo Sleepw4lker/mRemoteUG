@@ -57,7 +57,7 @@ public class PuttySessionsRegistryProviderWatcherTests
     [TearDown]
     public void TearDown()
     {
-        // The watcher is static, shared by every provider instance: stop it before the key goes.
+        // Stop the watcher before its key goes.
         _provider.StopWatcher();
         _scratch.Dispose();
         _changed.Dispose();
@@ -136,10 +136,10 @@ public class PuttySessionsRegistryProviderWatcherTests
         _provider.StartWatcher();
 
         Assert.That(MessagesMentioning(_scratch.SessionsKeyPath),
-                    Has.Some.Matches<IMessage>(m => m.Class == MessageClass.InformationMsg
-                                                    && m.OnlyLog
+                    Has.Some.Matches<IMessage>(m => m!.Class == MessageClass.InformationMsg
+                                                    && m.BoxKind == MessageBoxKind.None
                                                     && m.Text.Contains("not watching")),
-                    "Expected an informational, log-only message: no PuTTY is normal, not worth a pop-up.");
+                    "Expected an informational, log-only message: no PuTTY is normal, not worth a message box.");
     }
 
     [Test]
@@ -162,7 +162,7 @@ public class PuttySessionsRegistryProviderWatcherTests
         Assert.Multiple(() =>
         {
             Assert.That(MessagesMentioning(unopenable),
-                        Has.Some.Matches<IMessage>(m => m.Class == MessageClass.WarningMsg));
+                        Has.Some.Matches<IMessage>(m => m!.Class == MessageClass.WarningMsg));
             Assert.That(_changed.Wait(s_quietPeriod), Is.False, "It fell back to watching a parent key.");
         });
     }
@@ -182,8 +182,8 @@ public class PuttySessionsRegistryProviderWatcherTests
     [Test]
     public void StartingTwiceLeavesOneWatcherForStopWatcherToStop()
     {
-        // A second watcher would replace the first in the static field, and StopWatcher would
-        // then only stop the second one.
+        // A second watcher would replace the first in the field, and StopWatcher would then
+        // only stop the second one.
         _scratch.CreateSessionsKey();
         _provider.StartWatcher();
         _provider.StartWatcher();
@@ -205,6 +205,72 @@ public class PuttySessionsRegistryProviderWatcherTests
         _scratch.AddSession("after-restart", ("HostName", "h"));
 
         Assert.That(_changed.Wait(s_signalTimeout), Is.True, "The restarted watcher reported nothing.");
+    }
+
+    /// <summary>
+    /// Each provider watches its own key with a watcher of its own (#386). The watcher used to be
+    /// a static field: the second provider's StartWatcher found the first one's watcher and
+    /// returned, so a change under the second provider's key reached nobody.
+    /// </summary>
+    [Test]
+    public void TwoProvidersEachWatchTheirOwnKey()
+    {
+        using var otherScratch = new PuttyRegistryScratch();
+        PuttySessionsRegistryProvider other = otherScratch.CreateProvider();
+        using var otherChanged = new ManualResetEventSlim(false);
+        object? otherSender = null;
+        other.PuttySessionChanged += (sender, _) =>
+        {
+            otherSender = sender;
+            otherChanged.Set();
+        };
+        _scratch.CreateSessionsKey();
+        otherScratch.CreateSessionsKey();
+
+        try
+        {
+            _provider.StartWatcher();
+            other.StartWatcher();
+
+            otherScratch.AddSession("other", ("HostName", "h"));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(otherChanged.Wait(s_signalTimeout), Is.True, "The second provider heard nothing.");
+                Assert.That(otherSender, Is.SameAs(other));
+                Assert.That(_changed.Wait(s_quietPeriod), Is.False,
+                            "The first provider heard a change under the second one's key.");
+            });
+        }
+        finally
+        {
+            other.StopWatcher();
+        }
+    }
+
+    /// <summary>Stopping one provider's watcher leaves the other's running.</summary>
+    [Test]
+    public void StoppingOneProvidersWatcherLeavesTheOthersRunning()
+    {
+        using var otherScratch = new PuttyRegistryScratch();
+        PuttySessionsRegistryProvider other = otherScratch.CreateProvider();
+        _scratch.CreateSessionsKey();
+        otherScratch.CreateSessionsKey();
+
+        try
+        {
+            _provider.StartWatcher();
+            other.StartWatcher();
+            other.StopWatcher();
+
+            _scratch.AddSession("still-watched", ("HostName", "h"));
+
+            Assert.That(_changed.Wait(s_signalTimeout), Is.True, "Stopping the second provider stopped the first.");
+        }
+        finally
+        {
+            other.StopWatcher();
+        }
     }
 
     [Test]

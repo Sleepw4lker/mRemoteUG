@@ -210,6 +210,226 @@ public class RollingLogFileSinkTests
         Assert.That(Contents(logFile), Does.Contain("first line"));
     }
 
+    /// <summary>
+    /// A live file another process holds without delete sharing cannot be renamed. The roll used
+    /// to drop the oldest backup and walk the rest down before finding that out, so every later
+    /// event deleted one more backup (#382). A roll that cannot happen must cost no backups, keep
+    /// the lines, and say so in the log once.
+    /// </summary>
+    [Test]
+    public void ALiveFileThatCannotBeRenamedLosesNoBackups()
+    {
+        const int backups = 3;
+        for (int index = 1; index <= backups; index++)
+        {
+            File.WriteAllText(_logFile + "." + index, "backup " + index);
+        }
+
+        using (RollingLogFileSink sink = NewSink(maximumFileSizeBytes: 200, maximumBackups: backups))
+        using (HoldWithoutDeleteSharing(_logFile))
+        {
+            for (int i = 0; i < 30; i++)
+            {
+                sink.Emit(Event("held line " + i));
+            }
+        }
+
+        string live = Contents(_logFile);
+        Assert.Multiple(() =>
+        {
+            for (int index = 1; index <= backups; index++)
+            {
+                string backup = _logFile + "." + index;
+                Assert.That(File.Exists(backup) ? Contents(backup) : "(deleted)", Is.EqualTo("backup " + index),
+                            $"Backup .{index} was lost to a roll that never happened.");
+            }
+
+            Assert.That(live, Does.Contain("held line 0").And.Contain("held line 29"),
+                        "Lines written while the roll was failing were lost.");
+            Assert.That(Occurrences(live, RollFailureNote), Is.EqualTo(1),
+                        "The failed roll should be logged exactly once.");
+        });
+    }
+
+    /// <summary>
+    /// Once the file is free again, the roll happens at the next threshold and works as usual.
+    /// </summary>
+    [Test]
+    public void AFailedRollIsTriedAgainAtTheNextThreshold()
+    {
+        using (RollingLogFileSink sink = NewSink(maximumFileSizeBytes: 200, maximumBackups: 3))
+        {
+            using (HoldWithoutDeleteSharing(_logFile))
+            {
+                sink.Emit(Event("first line"));
+                for (int i = 0; i < 6; i++)
+                {
+                    sink.Emit(Event("held line " + i));
+                }
+            }
+
+            Assume.That(File.Exists(_logFile + ".1"), Is.False, "The roll happened although the file was held.");
+            EmitUntilRolled(sink);
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.Exists(_logFile + ".1"), Is.True, "The roll was never tried again.");
+            Assert.That(Contents(_logFile + ".1"), Does.Contain("first line"));
+        });
+    }
+
+    /// <summary>
+    /// Rolled more often than there are backups, the backups hold the newest rolled-off files in
+    /// order, .1 the newest, and the older ones are gone.
+    /// </summary>
+    [Test]
+    public void RollingPastTheLimitKeepsTheNewestBackupsInOrder()
+    {
+        using (var sink = new RollingLogFileSink(_logFile, 10, 3, new MessageWidthFormatter(10)))
+        {
+            for (int i = 1; i <= 5; i++)
+            {
+                sink.Emit(Event("roll " + i));
+            }
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Contents(_logFile + ".1").Trim(), Is.EqualTo("roll 5"));
+            Assert.That(Contents(_logFile + ".2").Trim(), Is.EqualTo("roll 4"));
+            Assert.That(Contents(_logFile + ".3").Trim(), Is.EqualTo("roll 3"));
+            Assert.That(File.Exists(_logFile + ".4"), Is.False, "A backup beyond the limit was kept.");
+            Assert.That(Contents(_logFile), Is.Empty, "The live file should be new after the last roll.");
+        });
+    }
+
+    /// <summary>
+    /// The backup at the limit is dropped on every roll, even with nothing below it to take its
+    /// place.
+    /// </summary>
+    [Test]
+    public void ARollDropsTheBackupAtTheLimit()
+    {
+        File.WriteAllText(_logFile + ".3", "stale");
+
+        using (var sink = new RollingLogFileSink(_logFile, 10, 3, new MessageWidthFormatter(10)))
+        {
+            sink.Emit(Event("rolled"));
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Contents(_logFile + ".1").Trim(), Is.EqualTo("rolled"));
+            Assert.That(File.Exists(_logFile + ".3"), Is.False, "The backup at the limit survived a roll.");
+        });
+    }
+
+    /// <summary>
+    /// A roll that stopped between moving the live file aside and moving it to .1 leaves a
+    /// .rolling file behind. The next roll moves over it rather than failing on it.
+    /// </summary>
+    [Test]
+    public void ARollMovesOverAFileLeftFromAnInterruptedRoll()
+    {
+        File.WriteAllText(_logFile + ".rolling", "left over");
+
+        using (var sink = new RollingLogFileSink(_logFile, 10, 3, new MessageWidthFormatter(10)))
+        {
+            sink.Emit(Event("rolled"));
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Contents(_logFile + ".1").Trim(), Is.EqualTo("rolled"));
+            Assert.That(File.Exists(_logFile + ".rolling"), Is.False);
+        });
+    }
+
+    /// <summary>
+    /// After a failed roll the next try waits for one more limit's worth of lines, even once the
+    /// file is free again, rather than coming on the next event.
+    /// </summary>
+    [Test]
+    public void AfterAFailedRollTheNextTryWaitsForAnotherLimit()
+    {
+        using (var sink = new RollingLogFileSink(_logFile, 25, 3, new MessageWidthFormatter(10)))
+        {
+            using (HoldWithoutDeleteSharing(_logFile))
+            {
+                // 10, 20, then 30 bytes: past the limit, and the roll fails. The next try is at
+                // 30 + 25 bytes; the failure note takes the file to 40.
+                for (int i = 0; i < 3; i++)
+                {
+                    sink.Emit(Event("held " + i));
+                }
+            }
+
+            Assume.That(File.Exists(_logFile + ".1"), Is.False, "The roll happened although the file was held.");
+            sink.Emit(Event("free"));
+
+            Assert.That(File.Exists(_logFile + ".1"), Is.False, "The roll was tried again before the next limit.");
+
+            sink.Emit(Event("past"));
+        }
+
+        Assert.That(File.Exists(_logFile + ".1"), Is.True, "The roll was not tried at the next limit.");
+    }
+
+    /// <summary>
+    /// The failure note is written once per run of failures: a roll that works in between means
+    /// a later failure is news again.
+    /// </summary>
+    [Test]
+    public void ARollThatFailsAgainAfterOneWorkedIsLoggedAgain()
+    {
+        using (RollingLogFileSink sink = NewSink(maximumFileSizeBytes: 200, maximumBackups: 3))
+        {
+            using (HoldWithoutDeleteSharing(_logFile))
+            {
+                EmitUntilNoted(sink);
+            }
+
+            EmitUntilRolled(sink);
+
+            using (HoldWithoutDeleteSharing(_logFile))
+            {
+                EmitUntilNoted(sink);
+            }
+        }
+
+        Assert.That(Occurrences(Contents(_logFile), RollFailureNote), Is.EqualTo(1),
+                    "The second failed roll was not logged in the new live file.");
+    }
+
+    private void EmitUntilNoted(RollingLogFileSink sink)
+    {
+        for (int i = 0; i < 100 && Occurrences(Contents(_logFile), RollFailureNote) == 0; i++)
+        {
+            sink.Emit(Event("held " + i));
+        }
+    }
+
+    private const string RollFailureNote = "could not be rolled";
+
+    private static FileStream HoldWithoutDeleteSharing(string path)
+    {
+        return new FileStream(path, FileMode.OpenOrCreate, FileAccess.Read, FileShare.ReadWrite);
+    }
+
+    private static int Occurrences(string text, string value)
+    {
+        int count = 0;
+        for (int at = text.IndexOf(value, StringComparison.Ordinal);
+             at >= 0;
+             at = text.IndexOf(value, at + value.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
     private static FileStream OpenExclusively(string path)
     {
         return new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
@@ -228,6 +448,30 @@ public class RollingLogFileSinkTests
         public void Format(LogEvent logEvent, TextWriter output)
         {
             output.Write(new string('x', _width));
+        }
+    }
+
+    /// <summary>
+    /// Writes each event's message padded with spaces to exactly <c>width</c> ASCII bytes, so a
+    /// test knows both the size of the file and which event is in it.
+    /// </summary>
+    private sealed class MessageWidthFormatter : ITextFormatter
+    {
+        private readonly int _width;
+
+        public MessageWidthFormatter(int width)
+        {
+            _width = width;
+        }
+
+        public void Format(LogEvent logEvent, TextWriter output)
+        {
+            string message =
+                logEvent.Properties.TryGetValue(SerilogLogSink.MessageProperty, out LogEventPropertyValue? value)
+                && value is ScalarValue { Value: string text }
+                ? text
+                : string.Empty;
+            output.Write(message.Length >= _width ? message.Substring(0, _width) : message.PadRight(_width));
         }
     }
 

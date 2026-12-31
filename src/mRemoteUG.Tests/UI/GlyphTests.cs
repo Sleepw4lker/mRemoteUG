@@ -28,8 +28,6 @@ public class GlyphTests
         "App_Icon",
         "Config_Icon",
         "Connections_SaveAs_Icon",
-        "Info_Icon",
-        "Panels_Icon",
         "Root_Icon"
     };
 
@@ -235,7 +233,7 @@ public class GlyphTests
     /// A connection icon re-picks like a glyph, because it comes out of the same cache.
     /// </summary>
     /// <remarks>
-    /// That is what lets one DPI pass fix an icon-picker menu item and a File menu item with
+    /// That is what lets one DPI pass fix an icon-picker menu item and a main menu item with
     /// the same code, without either side knowing about the other.
     /// </remarks>
     [Test]

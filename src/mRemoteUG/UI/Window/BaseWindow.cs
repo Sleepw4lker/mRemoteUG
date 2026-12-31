@@ -6,8 +6,6 @@ namespace mRemoteUG.UI.Window;
 
 public class BaseWindow : Form
 {
-    private string _tabText = string.Empty;
-
     /// <summary>
     /// Deliberately does not set <see cref="ContainerControl.AutoScaleMode"/>.
     /// </summary>
@@ -31,48 +29,26 @@ public class BaseWindow : Form
     #region Public Properties
 
     /// <summary>
-    /// Caption shown for this window on its tab in the document area, and on the
-    /// View menu. Kept separate from Text because a connection panel can be renamed
-    /// independently of the window title.
-    /// </summary>
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public string TabText
-    {
-        get => _tabText;
-        set
-        {
-            if (_tabText == value)
-            {
-                return;
-            }
-
-            _tabText = value;
-            TabTextChanged?.Invoke(this, EventArgs.Empty);
-        }
-    }
-
-    /// <summary>
-    /// Raised when TabText changes, so the host can retitle the tab.
-    /// </summary>
-    public event EventHandler? TabTextChanged;
-
-    /// <summary>
     /// When true, a user-initiated close hides the window instead of disposing it.
-    /// The singleton tool windows rely on this to survive being closed and then
-    /// re-shown from the View menu.
+    /// The singleton tool windows rely on this: they live as long as the main window.
     /// </summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool HideOnClose { get; set; }
 
     #endregion
 
-    #region Public Methods
-    public void SetFormText(string t)
+    /// <summary>Makes this window a child of <paramref name="host"/> that fills it, and shows it.</summary>
+    internal void EmbedIn(Control host)
     {
-        Text = t;
-        TabText = t;
+        TopLevel = false;
+        FormBorderStyle = FormBorderStyle.None;
+        Dock = DockStyle.Fill;
+        host.Controls.Add(this);
+        Show();
     }
-    #endregion
+
+    /// <summary>Puts the keyboard where this window wants it, whatever had it last.</summary>
+    internal virtual void FocusContent() => Focus();
 
     #region Private Methods
     protected override void OnFormClosing(FormClosingEventArgs e)

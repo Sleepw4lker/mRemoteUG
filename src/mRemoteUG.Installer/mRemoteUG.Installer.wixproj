@@ -61,7 +61,6 @@
   <ItemGroup>
     <Content Include="Filters\Harvest_Filter.xslt" />
     <Content Include="Includes\Config.wxi" />
-    <Content Include="Resources\License.rtf" />
   </ItemGroup>
 
   <ItemGroup>
@@ -83,16 +82,6 @@
   <Target Name="SayWhenValidationIsSuppressed" BeforeTargets="Build"
           Condition=" '$(SuppressValidation)' == 'true' ">
     <Warning Text="MSI validation (ICE) is suppressed, so no ICE has checked this package. Build on a machine that can reach the Windows Installer service, without -p:SuppressValidation=true, to run it." />
-  </Target>
-
-  <!-- Convert the license file "COPYING.TXT" to "License.rtf" to be shown in the installer GUI.
-
-       BeforeBuild, not Build: a BeforeTargets="Build" hook runs after the WiX compile, so the
-       generated file was always one build behind. That went unnoticed for as long as a
-       previously generated License.rtf sat in Resources - it is gitignored, so the build only
-       fails on a clean clone, where the licence page has nothing to show. -->
-  <Target Name="ConvertLicenseToRtf" BeforeTargets="BeforeBuild">
-    <Exec Command="&quot;$(ProjectDir)Resources\Pandoc\pandoc.exe&quot; -s -t rtf -o &quot;$(ProjectDir)Resources\License.rtf&quot; &quot;$(SolutionDir)COPYING.TXT&quot;" />
   </Target>
 
   <!-- Name the package after the version it carries.

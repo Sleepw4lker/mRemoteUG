@@ -11,6 +11,12 @@ namespace mRemoteUG.Tests.Tools.Cmdline;
 /// Every test starts from known settings and puts the user's back afterwards: the interpreter
 /// writes straight to <c>Settings.Default</c>.
 /// </summary>
+/// <remarks>
+/// Every test works in a temporary folder of its own, and the interpreter is handed a folder in
+/// it as the default connections folder. The real one, <c>%APPDATA%\mRemoteUG.Tests</c> under
+/// the test host, is shared by every test run on the machine: one run's teardown deleted it
+/// while another was using it (#384).
+/// </remarks>
 [TestFixture]
 public class StartupArgumentsInterpreterTests
 {
@@ -23,7 +29,6 @@ public class StartupArgumentsInterpreterTests
         "Parsing cmdline arguments",
         "Cmdline arg: Resetting window positions.",
         "Cmdline arg: Resetting panels",
-        "Cmdline arg: Resetting toolbar position",
         "Cmdline arg: Disabling reconnection to previously connected hosts",
         "Cmdline arg: loading connections from a custom path"
     };
@@ -36,16 +41,16 @@ public class StartupArgumentsInterpreterTests
     private MessageCollector _collector = null!;
     private StartupArgumentsInterpreter _interpreter = null!;
     private readonly List<string> _filesToDelete = new List<string>();
-    private string? _directoryToDelete;
     private string _workingDirectory = null!;
+    private string _testDirectory = null!;
     private string _emptyDirectory = null!;
+    private string _defaultConnectionsDirectory = null!;
 
     private bool _kiosk;
     private Point _location;
     private Size _size;
     private FormWindowState _state;
     private bool _resetPanels;
-    private bool _resetToolbars;
     private bool _noReconnect;
     private bool _loadFromCustomLocation;
     private string _customPath = null!;
@@ -58,7 +63,6 @@ public class StartupArgumentsInterpreterTests
         _size = Settings.Default.MainFormSize;
         _state = Settings.Default.MainFormState;
         _resetPanels = Settings.Default.ResetPanels;
-        _resetToolbars = Settings.Default.ResetToolbars;
         _noReconnect = Settings.Default.NoReconnect;
         _loadFromCustomLocation = Settings.Default.LoadConsFromCustomLocation;
         _customPath = Settings.Default.CustomConsPath;
@@ -68,7 +72,6 @@ public class StartupArgumentsInterpreterTests
         Settings.Default.MainFormSize = s_markerSize;
         Settings.Default.MainFormState = FormWindowState.Maximized;
         Settings.Default.ResetPanels = false;
-        Settings.Default.ResetToolbars = false;
         Settings.Default.NoReconnect = false;
         Settings.Default.LoadConsFromCustomLocation = false;
         Settings.Default.CustomConsPath = "marker";
@@ -76,25 +79,27 @@ public class StartupArgumentsInterpreterTests
         // The first lookup is relative to the working directory, which is the application directory
         // under the test host. Starting somewhere empty keeps the later lookups apart.
         _workingDirectory = Environment.CurrentDirectory;
-        _emptyDirectory = Path.Combine(Path.GetTempPath(), "mRemoteUG.Tests_" + Guid.NewGuid().ToString("N"));
+        _testDirectory = FileTestHelpers.GetTestSpecificTempDirectory();
+        _emptyDirectory = Path.Combine(_testDirectory, "working");
+        _defaultConnectionsDirectory = Path.Combine(_testDirectory, "connections");
         Directory.CreateDirectory(_emptyDirectory);
+        Directory.CreateDirectory(_defaultConnectionsDirectory);
         Environment.CurrentDirectory = _emptyDirectory;
 
         _collector = new MessageCollector();
-        _interpreter = new StartupArgumentsInterpreter(_collector);
+        _interpreter = new StartupArgumentsInterpreter(_collector, _defaultConnectionsDirectory);
     }
 
     [TearDown]
     public void TearDown()
     {
         Environment.CurrentDirectory = _workingDirectory;
-        Directory.Delete(_emptyDirectory, true);
+        FileTestHelpers.DeleteDirectory(_testDirectory);
         Settings.Default.MainFormKiosk = _kiosk;
         Settings.Default.MainFormLocation = _location;
         Settings.Default.MainFormSize = _size;
         Settings.Default.MainFormState = _state;
         Settings.Default.ResetPanels = _resetPanels;
-        Settings.Default.ResetToolbars = _resetToolbars;
         Settings.Default.NoReconnect = _noReconnect;
         Settings.Default.LoadConsFromCustomLocation = _loadFromCustomLocation;
         Settings.Default.CustomConsPath = _customPath;
@@ -103,17 +108,18 @@ public class StartupArgumentsInterpreterTests
         {
             FileTestHelpers.DeleteTestFile(file);
         }
-
-        if (_directoryToDelete != null && Directory.Exists(_directoryToDelete))
-        {
-            Directory.Delete(_directoryToDelete, true);
-        }
     }
 
     [Test]
     public void ANullMessageCollectorIsRefused()
     {
         Assert.Throws<ArgumentNullException>(() => new StartupArgumentsInterpreter(null!));
+    }
+
+    [Test]
+    public void ANullDefaultConnectionsFolderIsRefused()
+    {
+        Assert.Throws<ArgumentNullException>(() => new StartupArgumentsInterpreter(_collector, null!));
     }
 
     [Test]
@@ -175,27 +181,29 @@ public class StartupArgumentsInterpreterTests
         _interpreter.ParseArguments(new[] { argument });
 
         Assert.That(Settings.Default.ResetPanels, Is.True);
-        Assert.That(Settings.Default.ResetToolbars, Is.False);
         Assert.That(Settings.Default.NoReconnect, Is.False);
         AssertWindowUntouched();
         AssertConnectionsPathUntouched();
     }
 
+    /// <summary>
+    /// The switch went with the Quick Connect toolbar (ADR-0062). A shortcut that still passes it
+    /// starts as if it did not.
+    /// </summary>
     [TestCase("/resettoolbar")]
     [TestCase("/rtbr")]
-    public void ResetToolbarResetsOnlyTheToolbars(string argument)
+    public void TheRemovedToolbarSwitchIsIgnored(string argument)
     {
         _interpreter.ParseArguments(new[] { argument });
 
-        Assert.That(Settings.Default.ResetToolbars, Is.True);
-        Assert.That(Settings.Default.ResetPanels, Is.False);
-        Assert.That(Settings.Default.NoReconnect, Is.False);
+        AssertResetsAndReconnectUntouched();
         AssertWindowUntouched();
         AssertConnectionsPathUntouched();
+        Assert.That(_collector.Messages.Where(m => m.Class != MessageClass.DebugMsg), Is.Empty);
     }
 
     [Test]
-    public void ResetResetsTheWindowThePanelsAndTheToolbars()
+    public void ResetResetsTheWindowAndThePanels()
     {
         Assume.That(Screen.PrimaryScreen, Is.Not.Null);
 
@@ -203,7 +211,6 @@ public class StartupArgumentsInterpreterTests
 
         AssertWindowReset();
         Assert.That(Settings.Default.ResetPanels, Is.True);
-        Assert.That(Settings.Default.ResetToolbars, Is.True);
         Assert.That(Settings.Default.NoReconnect, Is.False);
         AssertConnectionsPathUntouched();
     }
@@ -216,7 +223,6 @@ public class StartupArgumentsInterpreterTests
 
         Assert.That(Settings.Default.NoReconnect, Is.True);
         Assert.That(Settings.Default.ResetPanels, Is.False);
-        Assert.That(Settings.Default.ResetToolbars, Is.False);
         AssertWindowUntouched();
         AssertConnectionsPathUntouched();
     }
@@ -228,7 +234,6 @@ public class StartupArgumentsInterpreterTests
 
         Assert.That(Settings.Default.ResetPanels, Is.True);
         Assert.That(Settings.Default.NoReconnect, Is.True);
-        Assert.That(Settings.Default.ResetToolbars, Is.False);
     }
 
     [Test]
@@ -258,7 +263,7 @@ public class StartupArgumentsInterpreterTests
     [TestCase("-cons")]
     public void AnExistingAbsoluteFileIsLoadedFromThere(string switchName)
     {
-        string file = CreateTempFile(Path.GetTempPath());
+        string file = CreateTempFile(_testDirectory);
 
         _interpreter.ParseArguments(new[] { switchName + "=" + file });
 
@@ -296,13 +301,7 @@ public class StartupArgumentsInterpreterTests
     [Test]
     public void AFileInTheDefaultConnectionsDirectoryIsFoundByItsRelativeName()
     {
-        string directory = ConnectionsFileInfo.DefaultConnectionsPath;
-        if (!Directory.Exists(directory))
-        {
-            Directory.CreateDirectory(directory);
-            _directoryToDelete = directory;
-        }
-
+        string directory = _defaultConnectionsDirectory;
         string file = CreateTempFile(directory);
         string name = Path.GetFileName(file);
 
@@ -316,20 +315,13 @@ public class StartupArgumentsInterpreterTests
     public void TheApplicationDirectoryComesBeforeTheDefaultConnectionsDirectory()
     {
         Assume.That(GeneralAppInfo.HomePath, Is.Not.Null);
-        string directory = ConnectionsFileInfo.DefaultConnectionsPath;
-        if (!Directory.Exists(directory))
-        {
-            Directory.CreateDirectory(directory);
-            _directoryToDelete = directory;
-        }
-
+        string directory = _defaultConnectionsDirectory;
         string name = "mRemoteUG.Tests_" + Guid.NewGuid().ToString("N") + ".xml";
         string inHome = Path.Combine(GeneralAppInfo.HomePath, name);
         string inDefault = Path.Combine(directory, name);
         File.WriteAllText(inHome, "");
         File.WriteAllText(inDefault, "");
         _filesToDelete.Add(inHome);
-        _filesToDelete.Add(inDefault);
 
         _interpreter.ParseArguments(new[] { "/c", name });
 
@@ -339,7 +331,7 @@ public class StartupArgumentsInterpreterTests
     [Test]
     public void AMissingFileChangesNothing()
     {
-        string missing = Path.Combine(Path.GetTempPath(), "mRemoteUG.Tests_" + Guid.NewGuid().ToString("N") + ".xml");
+        string missing = Path.Combine(_testDirectory, "mRemoteUG.Tests_" + Guid.NewGuid().ToString("N") + ".xml");
 
         _interpreter.ParseArguments(new[] { "/c=" + missing });
         _interpreter.ParseArguments(new[] { "/c", Path.GetFileName(missing) });
@@ -350,8 +342,8 @@ public class StartupArgumentsInterpreterTests
     [Test]
     public void TheLongerSwitchIsOverriddenByTheShorterOne()
     {
-        string file = CreateTempFile(Path.GetTempPath());
-        string missing = Path.Combine(Path.GetTempPath(), "mRemoteUG.Tests_" + Guid.NewGuid().ToString("N") + ".xml");
+        string file = CreateTempFile(_testDirectory);
+        string missing = Path.Combine(_testDirectory, "mRemoteUG.Tests_" + Guid.NewGuid().ToString("N") + ".xml");
 
         _interpreter.ParseArguments(new[] { "/cons=" + missing, "/c=" + file });
 
@@ -406,7 +398,6 @@ public class StartupArgumentsInterpreterTests
     private static void AssertResetsAndReconnectUntouched()
     {
         Assert.That(Settings.Default.ResetPanels, Is.False);
-        Assert.That(Settings.Default.ResetToolbars, Is.False);
         Assert.That(Settings.Default.NoReconnect, Is.False);
     }
 

@@ -276,7 +276,6 @@ paket-files/
 *.sln.iml
 *.msi
 src/mRemoteUG.Installer/Fragments/FilesFragment.wxs
-src/mRemoteUG.Installer/Resources/License.rtf
 
 # gh-pages info
 runlocal.bat

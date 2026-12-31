@@ -7,8 +7,17 @@ using NUnit.Framework;
 
 namespace mRemoteUG.Tests.Config.DataProviders;
 
+/// <summary>
+/// The backup options and the clock are handed in, so the machine's own backup options cannot
+/// change the outcome and no test touches <c>Settings.Default</c> (#384).
+/// </summary>
 public class FileBackupCreatorTests
 {
+    private static readonly FileBackupSettings s_backupSettings =
+        new(Enabled: true, KeepCount: 10, NameFormat: "{0}.{1:yyyyMMdd-HHmmssffff}.backup");
+
+    private static readonly DateTime s_takenAt = new(2026, 12, 10, 15, 4, 5, 678, DateTimeKind.Local);
+
     // Rebuilt for every test in Setup: each test gets a file in a directory of its own.
     private string _testFilePath = null!;
     private string _testFilePathBackup = null!;
@@ -38,7 +47,7 @@ public class FileBackupCreatorTests
     public void BackupCreatedWhenFileAlreadyExists()
     {
         File.WriteAllText(_testFilePath, "");
-        FileBackupCreator.CreateBackupFile(_testFilePath);
+        CreateBackupFile(s_backupSettings);
         string[] rollingBackupFiles = Directory.GetFiles(_testFileDirectory, _testFileRollingBackup);
         Assert.That(rollingBackupFiles.Length, Is.EqualTo(1));
     }
@@ -46,27 +55,27 @@ public class FileBackupCreatorTests
     [Test]
     public void BackupNotCreatedIfFileDidntAlreadyExist()
     {
-        FileBackupCreator.CreateBackupFile(_testFilePath);
+        CreateBackupFile(s_backupSettings);
         bool backupFileExists = File.Exists(_testFilePathBackup);
         Assert.That(backupFileExists, Is.False);
+        Assert.That(Directory.GetFiles(_testFileDirectory), Is.Empty);
     }
 
     [Test]
     public void BackupNotCreatedWhenFeatureDisabled()
     {
-        bool originalEnabled = Settings.Default.BackupFileEnabled;
-        try
-        {
-            Settings.Default.BackupFileEnabled = false;
-            File.WriteAllText(_testFilePath, "");
-            FileBackupCreator.CreateBackupFile(_testFilePath);
-            string[] rollingBackupFiles = Directory.GetFiles(_testFileDirectory, _testFileRollingBackup);
-            Assert.That(rollingBackupFiles.Length, Is.EqualTo(0));
-        }
-        finally
-        {
-            Settings.Default.BackupFileEnabled = originalEnabled;
-        }
+        File.WriteAllText(_testFilePath, "");
+        CreateBackupFile(s_backupSettings with { Enabled = false });
+        string[] rollingBackupFiles = Directory.GetFiles(_testFileDirectory, _testFileRollingBackup);
+        Assert.That(rollingBackupFiles.Length, Is.EqualTo(0));
+    }
+
+    [Test]
+    public void BackupNotCreatedWhenNoneAreKept()
+    {
+        File.WriteAllText(_testFilePath, "");
+        CreateBackupFile(s_backupSettings with { KeepCount = 0 });
+        Assert.That(Directory.GetFiles(_testFileDirectory), Is.EqualTo(new[] { _testFilePath }));
     }
 
     // Under these cultures the current calendar is not Gregorian: Thai Buddhist, Um Al-Qura and
@@ -82,22 +91,19 @@ public class FileBackupCreatorTests
             CultureInfo.CurrentCulture = new CultureInfo(cultureName);
             Assert.That(CultureInfo.CurrentCulture.Calendar, Is.Not.InstanceOf<GregorianCalendar>());
             File.WriteAllText(_testFilePath, "");
-            DateTime before = DateTime.Now;
-            FileBackupCreator.CreateBackupFile(_testFilePath);
-            DateTime after = DateTime.Now;
+            CreateBackupFile(s_backupSettings);
 
             string backup = Path.GetFileName(Directory.GetFiles(_testFileDirectory, _testFileRollingBackup).Single());
-            string prefix = Path.GetFileName(_testFilePath) + ".";
-            const string suffix = ".backup";
-            string stamp = backup.Substring(prefix.Length, backup.Length - prefix.Length - suffix.Length);
-            var taken = DateTime.ParseExact(stamp, "yyyyMMdd-HHmmssffff", CultureInfo.InvariantCulture);
-
-            // The name keeps tenths of a millisecond, so it can read up to that much before 'before'.
-            Assert.That(taken, Is.InRange(before.AddMilliseconds(-1), after));
+            Assert.That(backup, Is.EqualTo(Path.GetFileName(_testFilePath) + ".20261210-1504056780.backup"));
         }
         finally
         {
             CultureInfo.CurrentCulture = originalCulture;
         }
+    }
+
+    private void CreateBackupFile(FileBackupSettings settings)
+    {
+        FileBackupCreator.CreateBackupFile(_testFilePath, () => settings, () => s_takenAt);
     }
 }

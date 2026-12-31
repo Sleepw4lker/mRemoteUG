@@ -1,6 +1,7 @@
 using System.Globalization;
 
 using mRemoteUG.Config.DataProviders;
+using mRemoteUG.Messages;
 using mRemoteUG.Tests.TestHelpers;
 
 using NUnit.Framework;
@@ -186,6 +187,68 @@ public class FileBackupPrunerTests
 
         Assert.That(RemainingBackups(), Is.EqualTo(new[] { dayAfter }));
         Assert.That(File.Exists(atWindowStart), Is.False);
+    }
+
+    /// <summary>
+    /// A save attempted while the connections file was read-only first copies it as a backup,
+    /// and the copy keeps the attribute. Once such a backup ages out it is deleted like any other.
+    /// </summary>
+    [Test]
+    public void AReadOnlyBackupIsPrunedToo()
+    {
+        string readOnly = Backup(DefaultFormat, CultureInfo.InvariantCulture, _now.AddDays(-2), lastWrite: _now);
+        string newer = Backup(DefaultFormat, CultureInfo.InvariantCulture, _now.AddDays(-1), lastWrite: _now);
+        File.SetAttributes(readOnly, FileAttributes.ReadOnly);
+        using var recorder = new MessageRecorder();
+
+        try
+        {
+            FileBackupPruner.PruneBackupFiles(_connectionFile, 1);
+        }
+        finally
+        {
+            ClearReadOnly();
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(RemainingBackups(), Is.EqualTo(new[] { newer }));
+            Assert.That(recorder.Matching(MessageClass.WarningMsg, readOnly), Is.Empty);
+        });
+    }
+
+    /// <summary>
+    /// A backup that cannot be deleted - held open by antivirus or a sync client - is logged as a
+    /// warning naming it and left; the older backups after it are still deleted. It used to throw
+    /// out of the save, which then reported that it had failed although the file was written.
+    /// </summary>
+    [Test]
+    public void ABackupThatCannotBeDeletedIsLoggedAndPruningGoesOn()
+    {
+        string oldest = Backup(DefaultFormat, CultureInfo.InvariantCulture, _now.AddDays(-3), lastWrite: _now);
+        string locked = Backup(DefaultFormat, CultureInfo.InvariantCulture, _now.AddDays(-2), lastWrite: _now);
+        string newest = Backup(DefaultFormat, CultureInfo.InvariantCulture, _now.AddDays(-1), lastWrite: _now);
+        using var recorder = new MessageRecorder();
+
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.DoesNotThrow(() => FileBackupPruner.PruneBackupFiles(_connectionFile, 1));
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(RemainingBackups(), Is.EquivalentTo(new[] { locked, newest }));
+            Assert.That(File.Exists(oldest), Is.False, "pruning stopped at the backup it could not delete");
+            Assert.That(recorder.Matching(MessageClass.WarningMsg, locked), Has.Count.EqualTo(1));
+        });
+    }
+
+    private void ClearReadOnly()
+    {
+        foreach (string file in Directory.GetFiles(_directory))
+        {
+            File.SetAttributes(file, FileAttributes.Normal);
+        }
     }
 
     private string Backup(string format, CultureInfo culture, DateTime taken, DateTime lastWrite)

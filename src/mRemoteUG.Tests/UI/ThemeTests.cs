@@ -85,7 +85,7 @@ public class ThemeTests
     /// <see cref="Color.IsKnownColor"/> is not: <c>Color.White</c> is a known colour, so a test
     /// written against <c>IsKnownColor</c> passes for exactly the assignments this is meant to
     /// catch. Two of those shipped in this application - a white panel on the reconnect group,
-    /// and four severity backgrounds on the notifications pane.
+    /// and four severity backgrounds on the notifications pane there was then.
     /// </remarks>
     [TestCaseSource(nameof(Containers))]
     public void NoControlPaintsWithAColourOfItsOwn(Type containerType)
@@ -221,7 +221,6 @@ public class ThemeTests
     /// both by reporting the renderer every strip resolves to at run time.
     /// </para>
     /// </remarks>
-    [TestCase(typeof(mRemoteUG.UI.Window.ErrorAndInfoWindow), "cMenMC")]
     [TestCase(typeof(mRemoteUG.UI.Window.ConnectionTreeWindow), "cMenTree")]
     public void TheToolStripSweepReachesMenusOutsideTheControlTree(Type containerType, string stripName)
     {

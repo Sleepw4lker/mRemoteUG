@@ -6,7 +6,6 @@ using mRemoteUG.App;
 using mRemoteUG.Messages;
 using mRemoteUG.Security;
 using mRemoteUG.Tools;
-using mRemoteUG.Tools.Cmdline;
 // ReSharper disable ArrangeAccessorOwnerBody
 
 namespace mRemoteUG.Connection.Protocol;
@@ -28,11 +27,6 @@ public class PuttyBase : ProtocolBase
 
     public static string? PuttyPath { get; set; }
 
-    public bool Focused
-    {
-        get { return NativeMethods.GetForegroundWindow() == PuttyHandle; }
-    }
-
     #endregion
 
     #region Private Events & Handlers
@@ -53,18 +47,28 @@ public class PuttyBase : ProtocolBase
                                      + "a cached CompositeFormat would freeze the UI language.")]
     public override bool Connect()
     {
+        PuttyPasswordFile? passwordFile = null;
         try
         {
-            string? unusableReason = PuttyPathProvider.GetUnusableReason();
-            if (unusableReason != null)
+            PuttyPathProvider.PuttyCheck check = PuttyPathProvider.Check(FileVersionInfo.GetVersionInfo);
+            if (check.UnusableReason != null)
             {
                 Runtime.MessageCollector.AddMessage(MessageClass.ErrorMsg,
-                    Language.strPuttyConnectionFailed + Environment.NewLine + unusableReason +
-                    Environment.NewLine + Language.strPuttyConfigureHint);
+                    Language.strPuttyConnectionFailed + Environment.NewLine + check.UnusableReason +
+                    Environment.NewLine + Language.strPuttyConfigureHint,
+                    MessageBoxKind.UserAction,
+                    ConnectionInitiator.OpenFailedHeading(AssignedInterfaceControl.Info));
                 return false;
             }
 
-            _isPuttyNg = PuttyTypeDetector.GetPuttyType() == PuttyTypeDetector.PuttyType.PuttyNg;
+            // The check has read the build already (#386). PuttyPath is set from the same
+            // resolved path, at startup and on saving the Options page, so it is read again only
+            // if the two ever part.
+            PuttyTypeDetector.PuttyType puttyType =
+                string.Equals(check.Path, PuttyPath, StringComparison.OrdinalIgnoreCase)
+                ? check.Type
+                : PuttyTypeDetector.GetPuttyType(PuttyPath);
+            _isPuttyNg = puttyType == PuttyTypeDetector.PuttyType.PuttyNg;
 
             var puttyProcess = new Process
             {
@@ -74,84 +78,14 @@ public class PuttyBase : ProtocolBase
                     FileName = PuttyPath
                 }
             };
-            PuttyProcess = puttyProcess;
+            AdoptProcess(puttyProcess);
 
             InterfaceControl interfaceControl = AssignedInterfaceControl;
-            var arguments = new CommandLineArguments();
 
-            arguments.Add("-load", interfaceControl.Info.PuttySession);
-
-            if (!(interfaceControl.Info is PuttySessionInfo))
-            {
-                arguments.Add("-" + PuttyProtocol);
-
-                if (PuttyProtocol == PuttyProtocolKind.ssh)
-                {
-                    string username = "";
-                    string password = "";
-
-                    if (!string.IsNullOrEmpty(interfaceControl.Info.Username))
-                    {
-                        username = interfaceControl.Info.Username;
-                    }
-                    else
-                    {
-                        // ReSharper disable once SwitchStatementMissingSomeCases
-                        switch (Settings.Default.EmptyCredentials)
-                        {
-                            case "windows":
-                                username = Environment.UserName;
-                                break;
-                            case "custom":
-                                username = Settings.Default.DefaultUsername;
-                                break;
-                        }
-                    }
-
-                    if (!string.IsNullOrEmpty(interfaceControl.Info.Password))
-                    {
-                        password = interfaceControl.Info.Password;
-                    }
-                    else
-                    {
-                        if (Settings.Default.EmptyCredentials == "custom")
-                        {
-                            password = DefaultCredentials.Password;
-                        }
-                    }
-
-                    arguments.Add("-" + (int)PuttySSHVersion);
-
-                    if (((int)Force & (int)ConnectionInfo.Force.NoCredentials)
-                        != (int)ConnectionInfo.Force.NoCredentials)
-                    {
-                        if (!string.IsNullOrEmpty(username))
-                        {
-                            arguments.Add("-l", username);
-                        }
-                        if (!string.IsNullOrEmpty(password))
-                        {
-                            arguments.Add("-pw", password);
-                        }
-                    }
-                }
-
-                arguments.Add("-P", interfaceControl.Info.Port.ToString(CultureInfo.InvariantCulture));
-                arguments.Add(interfaceControl.Info.Hostname);
-            }
-
-            if (_isPuttyNg)
-            {
-                arguments.Add("-hwndparent", interfaceControl.Handle.ToString(CultureInfo.InvariantCulture));
-            }
-
-            puttyProcess.StartInfo.Arguments = arguments.ToString();
-
-            puttyProcess.EnableRaisingEvents = true;
-            puttyProcess.Exited += ProcessExited;
-
-            puttyProcess.Start();
-            puttyProcess.WaitForInputIdle(Settings.Default.MaxPuttyWaitTime * 1000);
+            // One list item per argument: the runtime quotes each for CommandLineToArgvW, which
+            // PuTTY's own splitter follows (#313).
+            passwordFile = AddArguments(puttyProcess.StartInfo.ArgumentList, interfaceControl.Info,
+                _isPuttyNg ? interfaceControl.Handle : null, PuttyPasswordHandoff.Default);
 
             // The probe differs by build: PuTTYNG creates its window as a child of the panel
             // named in -hwndparent, stock PuTTY as a top-level window of its own.
@@ -169,16 +103,20 @@ public class PuttyBase : ProtocolBase
                 };
             }
 
-            PuttyHandle = HostedPuttyWindow.WaitForHandle(
-                probe, TimeSpan.FromSeconds(Settings.Default.MaxPuttyWaitTime));
+            // PuTTY has read the password file by the time it has a window, so it goes then.
+            var maxWait = TimeSpan.FromSeconds(Settings.Default.MaxPuttyWaitTime);
+            TimeSpan waited = TimeSpan.Zero;
+            PuttyHandle = PuttyPasswordHandoff.DeleteAfter(passwordFile, () =>
+            {
+                puttyProcess.Start();
+                return WaitForWindow(puttyProcess.WaitForInputIdle, probe, maxWait, out waited);
+            });
 
             if (PuttyHandle == IntPtr.Zero)
             {
                 // This used to fall through: SetParent(0, ...) failed silently and the tab
                 // opened empty while PuTTY ran on its own somewhere.
-                throw new TimeoutException(
-                    $"PuTTY showed no window within {Settings.Default.MaxPuttyWaitTime}s " +
-                    "(Options > Advanced > PuTTY wait time).");
+                throw new TimeoutException(NoWindowMessage(waited, maxWait));
             }
 
             if (!_isPuttyNg)
@@ -199,8 +137,7 @@ public class PuttyBase : ProtocolBase
                     string.Format(
                         CultureInfo.CurrentCulture,
                         Language.strPuttyParentHandle,
-                        interfaceControl.Parent?.Handle)),
-                true);
+                        interfaceControl.Parent?.Handle)));
 
             Resize(this, new EventArgs());
             LogHostedWindow();
@@ -211,9 +148,157 @@ public class PuttyBase : ProtocolBase
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                Language.strPuttyConnectionFailed + Environment.NewLine + ex.Message);
+                Language.strPuttyConnectionFailed + Environment.NewLine + ex.Message,
+                MessageBoxKind.UserAction,
+                InterfaceControl is { } shown ? ConnectionInitiator.OpenFailedHeading(shown.Info) : null);
             return false;
         }
+        finally
+        {
+            // A failure after the file was written and before DeleteAfter took it over.
+            passwordFile?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Makes <paramref name="process"/> this Session's PuTTY: closing the Session kills it, and
+    /// its exit closes the Session.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Connect"/> calls it for the PuTTY it is about to start; the tests, for a
+    /// stand-in process, because the CI runner has no PuTTY (#445).
+    /// </remarks>
+    internal void AdoptProcess(Process process)
+    {
+        PuttyProcess = process;
+        process.EnableRaisingEvents = true;
+        process.Exited += ProcessExited;
+    }
+
+    /// <summary>
+    /// Waits for a started PuTTY to reach its message loop, then for its window, each for up to
+    /// <paramref name="maxWait"/>, and says how long that took in <paramref name="waited"/>.
+    /// </summary>
+    /// <remarks>
+    /// The two waits are kept, so a start can block the UI thread for up to twice the PuTTY wait
+    /// time, and <see cref="NoWindowMessage"/> says so (#386). One bound for the whole start was
+    /// the alternative, and it would shorten what a slow machine gets: measured against PuTTY
+    /// 0.85 on loopback, the window was there every time the message loop was (about 0.1s), so
+    /// the second wait only counts when the first one has run out - when PuTTY is slower to
+    /// start than the setting, and the window may still come. The default setting is 2s.
+    /// </remarks>
+    /// <returns>The window, or <see cref="IntPtr.Zero"/> when none appeared in time.</returns>
+    internal static IntPtr WaitForWindow(Func<int, bool> waitForInputIdle, Func<IntPtr> probe,
+                                         TimeSpan maxWait, out TimeSpan waited)
+    {
+        ArgumentNullException.ThrowIfNull(waitForInputIdle);
+        long started = Stopwatch.GetTimestamp();
+        waitForInputIdle((int)maxWait.TotalMilliseconds);
+        IntPtr handle = HostedPuttyWindow.WaitForHandle(probe, maxWait);
+        waited = Stopwatch.GetElapsedTime(started);
+        return handle;
+    }
+
+    /// <summary>The error a connect reports when PuTTY showed no window in time.</summary>
+    internal static string NoWindowMessage(TimeSpan waited, TimeSpan maxWait)
+    {
+        // It used to name the setting alone, half of what the user may have waited.
+        string total = waited.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture);
+        string each = maxWait.TotalSeconds.ToString(CultureInfo.InvariantCulture);
+        return $"PuTTY showed no window within {total}s: up to {each}s for PuTTY to start " +
+               $"and up to {each}s more for its window (Options > Advanced > PuTTY wait time).";
+    }
+
+    /// <summary>
+    /// Adds the arguments PuTTY is started with for <paramref name="info"/> to
+    /// <paramref name="arguments"/>, in order and one item per argument, unquoted: quoting is the
+    /// runtime's, through <see cref="ProcessStartInfo.ArgumentList"/>. <paramref name="hwndParent"/>
+    /// is the panel PuTTYNG creates its window in, and null for stock PuTTY.
+    /// </summary>
+    /// <returns>
+    /// The password file <c>-pwfile</c> names, which the caller disposes, or null when there is
+    /// no password to pass.
+    /// </returns>
+    internal PuttyPasswordFile? AddArguments(ICollection<string> arguments, ConnectionInfo info,
+                                             IntPtr? hwndParent, PuttyPasswordHandoff passwordHandoff)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+        ArgumentNullException.ThrowIfNull(info);
+        ArgumentNullException.ThrowIfNull(passwordHandoff);
+
+        PuttyPasswordFile? passwordFile = null;
+        arguments.Add("-load");
+        arguments.Add(info.PuttySession);
+
+        if (!(info is PuttySessionInfo))
+        {
+            arguments.Add("-" + PuttyProtocol);
+
+            if (PuttyProtocol == PuttyProtocolKind.ssh)
+            {
+                string username = "";
+                string password = "";
+
+                if (!string.IsNullOrEmpty(info.Username))
+                {
+                    username = info.Username;
+                }
+                else
+                {
+                    // ReSharper disable once SwitchStatementMissingSomeCases
+                    switch (Settings.Default.EmptyCredentials)
+                    {
+                        case "windows":
+                            username = Environment.UserName;
+                            break;
+                        case "custom":
+                            username = Settings.Default.DefaultUsername;
+                            break;
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(info.Password))
+                {
+                    password = info.Password;
+                }
+                else
+                {
+                    if (Settings.Default.EmptyCredentials == "custom")
+                    {
+                        password = DefaultCredentials.Password;
+                    }
+                }
+
+                arguments.Add("-" + (int)PuttySSHVersion);
+
+                if (((int)Force & (int)ConnectionInfo.Force.NoCredentials)
+                    != (int)ConnectionInfo.Force.NoCredentials)
+                {
+                    if (!string.IsNullOrEmpty(username))
+                    {
+                        arguments.Add("-l");
+                        arguments.Add(username);
+                    }
+                    if (!string.IsNullOrEmpty(password))
+                    {
+                        // Only -pwfile: Connect has refused any build that cannot read one.
+                        passwordFile = passwordHandoff.AddPassword(arguments, password);
+                    }
+                }
+            }
+
+            arguments.Add("-P");
+            arguments.Add(info.Port.ToString(CultureInfo.InvariantCulture));
+            arguments.Add(info.Hostname);
+        }
+
+        if (hwndParent != null)
+        {
+            arguments.Add("-hwndparent");
+            arguments.Add(hwndParent.Value.ToString(CultureInfo.InvariantCulture));
+        }
+
+        return passwordFile;
     }
 
     /// <summary>True: <see cref="HostedPuttyWindow.Focus"/> makes PuTTY's window the foreground window.</summary>
@@ -223,18 +308,13 @@ public class PuttyBase : ProtocolBase
     {
         try
         {
-            if (ConnectionWindow is { InTabDrag: true })
-            {
-                return;
-            }
             HostedPuttyWindow.Focus(PuttyHandle);
         }
         catch (Exception ex)
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                Language.strPuttyFocusFailed + Environment.NewLine + ex.Message,
-                true);
+                Language.strPuttyFocusFailed + Environment.NewLine + ex.Message);
         }
     }
 
@@ -298,7 +378,7 @@ public class PuttyBase : ProtocolBase
                     Runtime.MessageCollector.AddMessage(MessageClass.WarningMsg,
                         "PuTTY window size does not match the panel it was asked to fill: " +
                         $"asked for {interfaceControl.Width}x{interfaceControl.Height}, got " +
-                        actualRectDescription + ".", true);
+                        actualRectDescription + ".");
                 }
             }
             else
@@ -311,12 +391,12 @@ public class PuttyBase : ProtocolBase
                 $"{NativeMethods.GetDpiForWindow(PuttyHandle)}, host dpi " +
                 $"{NativeMethods.GetDpiForWindow(interfaceControl.Handle)}, " +
                 $"panel {interfaceControl.Width}x{interfaceControl.Height}, {actualRectDescription}, " +
-                $"{state}.", true);
+                $"{state}.");
 
             if (!_isPuttyNg && state.HasCaption)
             {
                 Runtime.MessageCollector.AddMessage(MessageClass.WarningMsg,
-                    "PuTTY reinstated its title bar; the hosted window is not maximised. " + state, true);
+                    "PuTTY reinstated its title bar; the hosted window is not maximised. " + state);
             }
         }
         catch (Exception ex)
@@ -324,7 +404,7 @@ public class PuttyBase : ProtocolBase
             // A failure, not a fact: reporting it as Information is why nobody ever noticed it
             // happening.
             Runtime.MessageCollector.AddMessage(MessageClass.WarningMsg,
-                "Could not read back the PuTTY window's hosting state" + Environment.NewLine + ex.Message, true);
+                "Could not read back the PuTTY window's hosting state" + Environment.NewLine + ex.Message);
         }
     }
 
@@ -363,13 +443,12 @@ public class PuttyBase : ProtocolBase
             Runtime.MessageCollector.AddMessage(
                 failure == null ? MessageClass.DebugMsg : MessageClass.WarningMsg,
                 $"PuTTY DPI [{SessionLabel}]: told PuTTY {dpi} DPI from the {route}" +
-                (failure == null ? "." : $", and it did not take it: {failure}."),
-                true);
+                (failure == null ? "." : $", and it did not take it: {failure}."));
         }
         catch (Exception ex)
         {
             Runtime.MessageCollector.AddMessage(MessageClass.WarningMsg,
-                $"Could not tell PuTTY its new DPI ({dpi})" + Environment.NewLine + ex.Message, true);
+                $"Could not tell PuTTY its new DPI ({dpi})" + Environment.NewLine + ex.Message);
         }
     }
 
@@ -455,7 +534,7 @@ public class PuttyBase : ProtocolBase
             Size connectionWindow = ConnectionWindow?.ClientSize ?? Size.Empty;
             Runtime.MessageCollector.AddMessage(MessageClass.DebugMsg,
                 $"Resize [{SessionLabel}]: following the PuTTY panel at {panel.Width}x{panel.Height} " +
-                $"(connection window {connectionWindow.Width}x{connectionWindow.Height}).", true);
+                $"(connection window {connectionWindow.Width}x{connectionWindow.Height}).");
             Resize(this, EventArgs.Empty);
         });
     }
@@ -486,8 +565,7 @@ public class PuttyBase : ProtocolBase
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                Language.strPuttyResizeFailed + Environment.NewLine + ex.Message,
-                true);
+                Language.strPuttyResizeFailed + Environment.NewLine + ex.Message);
         }
     }
 
@@ -514,8 +592,7 @@ public class PuttyBase : ProtocolBase
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                Language.strPuttyKillFailed + Environment.NewLine + ex.Message,
-                true);
+                Language.strPuttyKillFailed + Environment.NewLine + ex.Message);
         }
 
         try
@@ -530,8 +607,7 @@ public class PuttyBase : ProtocolBase
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                Language.strPuttyDisposeFailed + Environment.NewLine + ex.Message,
-                true);
+                Language.strPuttyDisposeFailed + Environment.NewLine + ex.Message);
         }
 
         PuttyProcess = null;
@@ -548,8 +624,7 @@ public class PuttyBase : ProtocolBase
         {
             Runtime.MessageCollector.AddMessage(
                 MessageClass.ErrorMsg,
-                Language.strPuttyShowSettingsDialogFailed + Environment.NewLine + ex.Message,
-                true);
+                Language.strPuttyShowSettingsDialogFailed + Environment.NewLine + ex.Message);
         }
     }
     #endregion
@@ -561,8 +636,7 @@ public class PuttyBase : ProtocolBase
         ssh = 0,
         telnet = 1,
         rlogin = 2,
-        raw = 3,
-        serial = 4
+        raw = 3
     }
 
     protected enum PuttySshVersionKind

@@ -1,3 +1,296 @@
+3.0.0 (2026-12-31):
+
+Security:
+---------
+Export no longer includes passwords unless you choose to: the Password box in the export
+  dialog starts unticked. A CSV export stores passwords as plain text, so when you tick it
+  for a CSV export, a warning says the file will contain the passwords unencrypted, and the
+  export goes ahead only if you confirm. Saving the connections file is unchanged and keeps
+  the passwords, encrypted.
+The default credentials password (Options > Credentials) is now protected with Windows data
+  protection for the current user, instead of a key anyone could look up. A password saved by
+  an earlier version is converted the first time the application starts; if it cannot be
+  read, it is cleared and needs entering again.
+A new password for the connections file is refused if it contains a broken character (half
+  of a character pair, as a faulty paste can leave behind), and the password dialog says so.
+A connections file that names an encryption method this version does not know is refused
+  with a message naming it, instead of being read as AES and asking for a password that
+  cannot open it.
+The SSH password is no longer passed on PuTTY's command line, where other programs on the
+  computer could read it while the session ran. It is handed over in a temporary file that
+  only you can read, and the file is deleted as soon as PuTTY has started.
+A new password for the connections file must have at least 8 characters, and one shorter
+  than 15 characters is accepted only after a warning, by choosing OK a second time. A file
+  that already has a shorter password still opens as before.
+A connections file without a password is only obfuscated: anyone with a copy can read the
+  passwords in it. A message box now says so once per file, and so does the Options > Security
+  page.
+A connection that inherits its RD Gateway password from its folder no longer stores its own
+  encrypted copy of it in the connections file, as was already the case for the connection
+  password. The copies were never used, and an old one stayed in the file until the next save
+  after the folder's password changed. Files saved by older versions open as before.
+
+Added:
+------
+A connections file in format 3.0 can be opened with an X.509 certificate from your personal
+  certificate store, including one on a smart card or token, instead of or as well as its
+  password: Options > Security > Key slots. RSA certificates that allow key encipherment and
+  ECC P-256 or P-384 certificates that allow key agreement can be used. The private key never
+  leaves the store or the card, and Windows asks for the card's PIN itself. The key must be
+  allowed to decrypt: on a YubiKey, use PIV slot 9d (Key Management), not 9c. A "certificate
+  and password" slot needs both, and is the choice that stays safe against a future quantum
+  computer. Any one slot opens the file, so it is only as strong as its weakest slot. A file
+  that only a missing certificate can open is not loaded and not changed. An expired or revoked
+  certificate still opens the file, and a save warns to add a current one. An "mRemoteUG XML"
+  export keeps the certificate slots, and Export asks first when the exported file would be
+  easier to open than the open one.
+If closing a session freezes the program for 10 seconds, it now writes a small dump file to
+  %LOCALAPPDATA%\mRemoteUG (mRemoteUG-hang-*.dmp) and names it in the log, so that the
+  cause can be found. Only the newest three are kept. The file never leaves your computer by
+  itself, but it can contain sensitive data: do not post it publicly.
+A right-click on a Tab now offers "Close Other Tabs", which closes every Tab but that one. It asks
+  once, according to the setting for confirming when connections are closed.
+
+Changed:
+--------
+PuTTY 0.77 or later, or PuTTYNG 0.78 or later, is now required. Older builds, builds whose
+  version cannot be read, and other variants such as KiTTY cannot take the password from a
+  file, so every connection through them is refused before PuTTY is started, with a message
+  naming the version found and the version needed. Update PuTTY, or set the path to a current
+  one under Options > Advanced.
+The connections file has a new format, 3.0, which protects it much better than 2.9: the key
+  is derived from the file password once per file, with PBKDF2-HMAC-SHA512 at 210,000
+  iterations instead of 1,000 SHA-1 iterations per stored password, and a file with a password
+  is encrypted as a whole, so host names, user names and every other setting are protected,
+  not only the passwords. New files are saved in format 3.0. Older versions of mRemoteUG
+  cannot open a 3.0 file: they refuse it with their "incompatible version" message and leave
+  it untouched.
+Upgrading: an existing file stays in format 2.9 until you agree. When a 2.9 file is opened,
+  you are asked to Upgrade now, Later, or Never for this file. Upgrade now first copies the
+  2.9 file into a "pre-3.0" folder next to it, then saves the file in format 3.0. Deleting old
+  backups never deletes that copy, whatever backup file name format is set. Options >
+  Security > "Upgrade 2.9 files when opened" can be set to Ask (the default), Automatically or
+  Never.
+Going back: copy the file from the "pre-3.0" folder back over the connections file; or choose
+  "mRemoteUG XML (2.9 compatible)" under Connection File > Export to File to write a copy that
+  older versions open; or set Options > Security > "Format of new files" to "2.9 (compatible
+  with older versions)" for files you create from then on. A file already in format 3.0 is
+  never saved back as 2.9. The 2.9 options will be removed two releases after this one.
+Options > Security has the new settings: the format of new files, the upgrade policy, the
+  strength of the 3.0 key derivation (changing it applies to the open file at once), and
+  whether a 3.0 file encrypts only the passwords, with a warning that everything else is then
+  stored in clear text. The XML export now writes format 3.0 unless you choose the 2.9
+  compatible one.
+A startup connections file that cannot be opened - the smart card PIN or the password prompt
+  cancelled, the card removed, the file damaged - no longer ends the program. It says why and
+  offers Try again, Open another file..., Start without connections, or Exit. Start without
+  connections runs with an empty connection list that is saved nowhere until you use Save
+  Connection File As, says so once, never writes the file that could not be opened (not even by
+  Export), and tries that file again at the next start. With unsaved changes, Exit and opening
+  or creating another connections file ask to save them to a new file first. A cancelled
+  password prompt when opening a file now says why and asks for a file again, instead of
+  offering to create a new connections file.
+The connections file password can now be set, changed and removed in Options > Security >
+  Key slots..., next to the certificates that open the file. On the root of the connection tree
+  it is now "Protect the file with a password", under Security rather than Display, with a
+  description. Both do the same thing and save the file at once.
+The File, View, Tools and Help menus are now one menu behind the "..." button at the top right,
+  as in a browser. The commands for the connection file, with import and export, are under
+  Connection File in it. Alt+F opens the menu; Alt+V, Alt+T and Alt+H are gone.
+The Tabs are now in the title bar, next to the "..." menu and the window buttons, so a Session
+  gets the height of the rows above it. Tabs that do not fit are listed behind a small arrow, and
+  the mouse wheel scrolls to them. Closing a Tab selects the one to its right, and Connections
+  can be dragged from the tree onto the Tabs to open them.
+An RDP session that ends unexpectedly now keeps its tab and shows the reason in it, with "Reconnect
+  when ready" to tick. This covers a lost network, a server error, a server that shuts down and an
+  error in the RDP control. A session you disconnect or log off from still closes its tab. The
+  option "Automatically try to reconnect when disconnected from server" is gone, and a stored value
+  for it is ignored.
+Failures are now shown in a message box instead of the notifications panel. When a connection
+  cannot be opened, or a save or an import you asked for fails, the box says why; some of these
+  failures were only in the log before. Opening a folder gives one box for everything that could
+  not be opened. Problems in the background, such as a failed autosave or connections skipped
+  while loading, are collected in one box as well. That a connections file has no password is
+  shown once per file, not on every start. The log file gets every message as before.
+The connection tree and the config grid are now in a Tab of their own, the first one in the row,
+  which shows the mRemoteUG icon. It is always there and is selected at startup and when the
+  last session closes. The column at the left is gone, so every session has the full width of
+  the window. The tree and a session can no longer be seen side by side. Going to this Tab
+  and back does not resize or reconnect a session.
+A middle-click on a connection in the tree opens it in the background: you stay in the tree and
+  can open the next one. Sessions reopened at startup open in the background as well.
+Ctrl+Alt+C goes to the connections Tab with the keyboard in the tree, and pressed again to the
+  config grid. Ctrl+Tab, Ctrl+Page Up and Ctrl+Page Down include this Tab.
+The menu entries Connections, Config and Reset Layout are gone, and stored values for the old
+  layout are ignored. The position of the splitter between the tree and the config grid is
+  remembered; /resetpanels resets it.
+New Connection, New Folder, Rename, Duplicate and Delete in the "..." menu, and Ctrl+N and
+  Ctrl+Shift+N, are only available on the connections tab. On a session's tab they acted on
+  whatever was selected in the tree, which cannot be seen there.
+
+Removed:
+--------
+The MAC address property of a connection. It had no function in mRemoteUG: nothing
+  used the value. Connection files and CSV exports saved by this version no longer
+  contain it, so for anyone who also opens the same connection file in mRemoteNG, the
+  MAC addresses stored in it are lost. Files that still contain it open as before.
+The startup warning about the Windows "Use FIPS compliant algorithms" security policy, and
+  its Cancel button that closed the program. The program encrypts only with the cryptography
+  built into Windows (AES-GCM and PBKDF2), so the warning, inherited from mRemoteNG, no
+  longer applied.
+Connection panels are gone: every session opens as a tab in the one session area, which stays
+  open when its last tab closes. The panel entries in the View menu, "Choose panel before
+  connecting", the panel options and the Panel property of a connection are removed with them.
+Connection files with panel names still load. The names are ignored, and dropped the next time
+  the file is saved, so anyone who opens that file in mRemoteNG afterwards loses the grouping.
+The Quick Connect toolbar is gone, with its history, its Connections drop-down and the option
+  to mark its tabs with "Quick:". Open a connection from the connection tree, its search, or
+  the notification area icon's Connections menu when that icon is switched on.
+"Lock toolbar positions" in the View menu and the /resettoolbar switch are gone as well. A
+  shortcut that still uses the switch starts as if it were not there.
+The Notifications panel is gone, with its entry in the "..." menu, the Jump To submenu and
+  Ctrl+Alt+E. What needs your attention is shown in a message box, and the log file has every
+  message as before: Open Log File in the "..." menu opens it. Ctrl+Alt+C still goes to the
+  connection tree.
+The options for the Notifications panel and its pop-ups are gone as well, and values stored for
+  them are ignored. The Notifications page of the options is now called Logging and holds the
+  settings for the log file.
+The installer no longer asks you to accept the licence: the GPL needs no acceptance to use the
+  program. The licence is still installed as License.txt, now with the current text from gnu.org.
+
+Fixed:
+------
+Folders keep their Id when the connections file is opened and saved again. Every folder used
+  to get a new Id on each load, so a connections file kept under version control changed on
+  every save even when nothing in it had.
+Save Connection File As that cannot write the new file no longer makes it the file the program
+  starts with. The program used to switch to it anyway, so the next start opened a file that
+  was not there, or a different one, while the connections had been saved to the old file all
+  along.
+When you answer Yes to saving the current connections file before opening another, and the save
+  fails, the other file is no longer opened. The current file stays open with your changes, so
+  you can make it writable or use Save Connection File As. It used to open the other file and
+  drop the changes, as if you had answered No.
+When the connections cannot be saved as the program exits, it now asks whether to exit without
+  saving them. No keeps the program open so you can try again. It used to close regardless and
+  lose the changes. When Windows itself is shutting down or logging off, the program still
+  exits without asking.
+Import from File with a PuTTY profile or the PuTTY Profiles folder selected now imports into
+  the connections file, as with nothing selected. The connections used to go into the PuTTY
+  Profiles folder, where the tree did not update and they were never saved, so they were gone
+  after a restart.
+An export that cannot be written now says so, in an error message naming the file and the
+  reason: a file another program holds open or you may not write to, a full disk, or a name
+  Windows does not accept. The Export dialog used to close as if the file had been written,
+  with the reason only in the log file.
+A save no longer says it could not save the connections file when the file was saved but an
+  old backup of it could not be deleted afterwards. A read-only backup, as a save attempted
+  while the connections file was read-only leaves behind, is now deleted like any other; a
+  backup that is in use is left, noted in the log file, and the older ones are still deleted.
+A change to the saved PuTTY sessions made while an update of the PuTTY Sessions folder was
+  failing with an error is no longer lost. The folder now updates again for it, instead of
+  staying out of date until the next change.
+Opening a connections file that cannot be loaded now says why, in an error message naming the
+  file, before the open dialog comes back. It used to reopen the dialog without a word, with
+  the reason only in the log file.
+Opening the connections file already open again, when it no longer loads, no longer quits the
+  program. The connections that were loaded stay loaded and are still saved, and the open
+  sessions stay open.
+The PuTTY Sessions folder in the connection tree remembers whether it was expanded or
+  collapsed. It used to come up collapsed on every start.
+The main window no longer flashes up at a smaller size with an old Windows 7 style frame for
+  a moment when the program starts maximised. It now appears once, at its final size, and is
+  drawn before the connections load instead of staying blank until they have.
+Sorting a folder, or a change to the saved PuTTY sessions, no longer moves the connection
+  tree's selection to the folder while the config grid still shows the connection or session
+  that was selected. The selection stays where it was, so the next key or menu command acts on
+  what the config grid shows.
+The default connection no longer stores a password or an RD Gateway password. Both were saved
+  unencrypted in the settings file, so the program now removes any it finds there at start
+  and no longer shows them in the default connection's properties. New connections start with
+  no password; to use one password everywhere, set it in Options > Credentials.
+With "Single instance" on, answering No when Exit in the menu or in the notification area
+  icon's menu asks whether to close all connections no longer lets a second instance start.
+  Until the program had really closed, a second start opened another copy on the same
+  connections file, and whichever saved last overwrote the other's changes.
+Reconnect All Open Connections no longer ends the program, closing every open session, when a
+  session is the only one open.
+A connection whose password cannot be decrypted, for example one copied by hand from a file
+  with another password, now stops the connection file from loading, with an error naming the
+  connection, and the file is left as it was; at startup the program then asks what to do, as
+  it does for any connection file it cannot read. Such a connection used to load with most of
+  its settings reset, and the next save made that permanent. Importing such a file now imports
+  nothing.
+A save at exit no longer races an automatic save still in progress.
+A PuTTY profile saved while the program is running now appears in its place in the PuTTY
+  Sessions folder, in name order. It used to stay at the bottom of the folder. If it is the
+  first PuTTY profile, the PuTTY Sessions folder now appears with it; before, neither showed
+  until the connections were reloaded.
+Setting, changing or removing the connections file password now saves the file at once. Until
+  the next save, the file on disk used to keep its old protection, or none, so closing without
+  saving or a crash left it unprotected. Renaming the connections root is now saved like any
+  other edit.
+With "Single instance" on, starting the program again with arguments while it is already
+  running, such as --verbose or /c and a connections file, now says that they were not
+  applied and lists them, and writes the same to the log. The arguments used to be dropped
+  without a word. A start without arguments still just brings the running window to the
+  front.
+Closing an RDP tab while its session is reconnecting, after a drop, no longer interrupts the
+  new logon and freezes the program: the tab closes at once and the session is ended in the
+  background, as when a tab is closed during the first logon. Resizing the window while a
+  session is down no longer sends the size to a session that is not there, and a server that
+  refused a resize no longer has every later resize answered with a full reconnect after the
+  session reconnects.
+Disconnect on an RDP session, or on a folder of them, no longer interrupts a logon still in
+  progress, which could hold up the application and the keyboard. Such a session is closed
+  instead, the way closing its Tab closes it.
+Several RDP sessions reaching their idle timeout together no longer close inside one another's
+  "Session Disconnected" alert or inside a resize or a Disconnect still in progress, which could
+  freeze the program and the keyboard. Each timed-out tab closes on its own, one after another,
+  before its alert; the others close once the open alert is dismissed.
+Minimising the window, or making it so small that an RDP session has less than 200 pixels, no
+  longer reconnects the session at that size or warns about it. The resize is skipped, and the
+  session keeps its size until the window has one it can take.
+"Reconnect when ready" no longer reconnects a session twice when the program is busy as the
+  server comes back, and no longer reconnects a tab that was closed while it waited. If the
+  reconnect fails, the reconnect box comes back with "Reconnect when ready" unticked and the
+  error is shown, instead of leaving an empty tab; tick it to try again.
+A PuTTY session name, user name or host name containing a tab character now reaches PuTTY
+  whole. It used to be split at the tab into two arguments.
+With a search filter active, a new connection or folder whose rename was cancelled with Esc no
+  longer stays visible through every later search; it is filtered like any other.
+Editing a connection's Description now updates its tooltip in the connection tree, and editing
+  its Description or Hostname re-applies an active search filter, so the connection appears or
+  disappears as the filter now matches it.
+A log file that another program holds open no longer costs a backup on every event. The log
+  keeps growing until the next try, and the failure is noted in it once.
+While dragging in the connection tree, the drop marker now comes back after a folder opens
+  under the cursor. It used to vanish until the cursor moved on to another row.
+Sorting, renaming and loading are faster in a large connection tree: sorting 5,000 connections
+  in 500 folders took about 20 seconds and now takes under 3, and a rename no longer pauses.
+When PuTTY shows no window in time, the error now says how long the connection waited and
+  that this is up to twice the PuTTY wait time: once for PuTTY to start, once more for its
+  window. It used to name the wait time alone.
+An import gives every imported connection and folder a new ID. Importing the same file twice,
+  or the file that is open, used to give duplicate IDs: one connection of the pair was not
+  reopened at startup, closing one tab lost track of the other, and the CSV export showed an
+  ambiguous folder hierarchy. Opening a connections file still keeps its IDs.
+With "Use UTF-8 for LoadBalanceInfo" on, a load-balance token containing letters outside ASCII
+  (such as an umlaut) now reaches the server with its closing line break intact. Before, the
+  break could be cut off or garbled, depending on the token. ASCII tokens are sent as before.
+An XML export with "Include inheritance" unticked now keeps the password and RD Gateway
+  password a connection inherits from its folder, encrypted, as the CSV export already did.
+  Such an export marks nothing as inherited, so an inherited password used to be written empty
+  and the imported connection had none.
+The connection tree's right-click menu no longer shows two separator lines in a row. Every
+  menu now hides a separator line that would come first, last or straight after another one.
+An empty folder in the notification area icon's Connections menu, including the top folder of an
+  empty connections file, now opens to a greyed-out "(No connections)" entry. It used to look
+  clickable and do nothing.
+Searching the connection list with "Filter search matches in connection tree" off (Options >
+  Connections) no longer saves the folders it opens to reach a match as open in the connections
+  file. The folders still open on screen, but a search no longer changes the file.
+
 2.2.0 (2026-11-18):
 
 Security:

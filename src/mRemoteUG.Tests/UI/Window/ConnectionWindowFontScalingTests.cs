@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 
 using mRemoteUG.Connection;
 using mRemoteUG.Connection.Protocol.RDP;
+using mRemoteUG.Tests.TestHelpers;
 using mRemoteUG.UI.Window;
 
 using NUnit.Framework;
@@ -9,7 +10,7 @@ using NUnit.Framework;
 namespace mRemoteUG.Tests.UI.Window;
 
 /// <summary>
-/// A connection panel's tabs, and the session inside them, keep fitting the panel when the
+/// The session window's Tabs, and the session inside them, keep fitting the window when the
 /// main window's font changes - which is what a DPI change does to it.
 /// </summary>
 /// <remarks>
@@ -57,46 +58,30 @@ public class ConnectionWindowFontScalingTests
             ShowInTaskbar = false,
         };
 
-        // Embedded the way MainLayout embeds every connection panel.
-        var window = new ConnectionWindow("font scaling")
-        {
-            TopLevel = false,
-            FormBorderStyle = FormBorderStyle.None,
-            Dock = DockStyle.Fill,
-        };
-        _host.Controls.Add(window);
+        var window = new ConnectionWindow();
         _host.Show();
-        window.Show();
+        window.EmbedIn(_host);
 
         var info = new ConnectionInfo { Name = "server1", Hostname = "127.0.0.2" };
-        TabPage tabPage = window.AddConnectionTab(info)
+        ConnectionTabPage tabPage = window.AddConnectionTab(info)
                           ?? throw new AssertionException("AddConnectionTab returned no tab page.");
         var interfaceControl = new InterfaceControl(tabPage, new RdpProtocol(), info);
-        Pump();
+        MessagePump.UntilIdle();
 
         _host.Font = new Font("Segoe UI", toPoints);
-        Pump();
+        MessagePump.UntilIdle();
 
-        TabControl tabs = window.TabController;
+        Control tabs = window.Pages;
         Assert.Multiple(() =>
         {
-            Assert.That(tabs.Left, Is.EqualTo(0), "The tab control has moved off the window's left edge.");
+            Assert.That(tabs.Left, Is.EqualTo(0), "The session area has moved off the window's left edge.");
             Assert.That(tabs.Width, Is.EqualTo(window.ClientSize.Width),
-                        $"The tab control is {tabs.Width} wide in a window {window.ClientSize.Width} wide.");
+                        $"The session area is {tabs.Width} wide in a window {window.ClientSize.Width} wide.");
             Assert.That(tabs.Bottom, Is.EqualTo(window.ClientSize.Height),
-                        $"The tab control ends at {tabs.Bottom} in a window {window.ClientSize.Height} high.");
+                        $"The session area ends at {tabs.Bottom} in a window {window.ClientSize.Height} high.");
             Assert.That(interfaceControl.Size, Is.EqualTo(tabPage.ClientSize),
                         "The session panel no longer fills its tab page, so the session is sized to " +
                         "something other than what is on screen.");
         });
-    }
-
-    private static void Pump()
-    {
-        for (int i = 0; i < 20; i++)
-        {
-            Application.DoEvents();
-            Thread.Sleep(5);
-        }
     }
 }
